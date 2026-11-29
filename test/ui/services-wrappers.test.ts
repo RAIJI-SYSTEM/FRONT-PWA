@@ -210,45 +210,70 @@ describe("companies", () => {
 
     backendMock.mockClear();
     await companies.createFreight("c1", {
+      targetDriverSub: "d1",
+      offeredPrice: 42,
       origin: { city: "SP", state: "SP", latitude: 1, longitude: 2 },
       destination: { city: "RJ", state: "RJ", latitude: 3, longitude: 4 },
       desiredDate: new Date("2026-12-01T10:00:00Z"),
       pkg: { size: "MEDIUM", description: "Caixa", weightKg: 2, fragile: false, recipientName: "Bia", recipientPhone: "+55" },
     });
-    expect((backendMock.mock.calls[0]![1] as { body: Record<string, unknown> }).body.desiredDate).toBe("2026-12-01T07:00:00");
+    const freightBody = (backendMock.mock.calls[0]![1] as { body: Record<string, unknown> }).body;
+    expect(freightBody.desiredDate).toBe("2026-12-01T07:00:00");
+    expect(freightBody.targetDriverSub).toBe("d1");
+    expect(freightBody.offeredPrice).toBe(42);
 
     await companies.listCompanyFreights("c1");
     await companies.getFreight("f1");
     await companies.listFreightOffers("f1");
-    await companies.acceptFreightOffer("f1", "o1");
     await companies.cancelFreight("f1");
     await companies.listFreightsForMe();
-    await companies.listFreightsNearby(1, 2);
-    await companies.listFreightsNearby(1, 2, 1000);
     await companies.acceptDirectFreight("f1", "v1");
     await companies.declineDirectFreight("f1");
     await companies.declineDirectFreight("f1", "sem espaço");
-    await companies.offerOnFreight("f1", 10, "v1", "oi");
-    await companies.withdrawFreightOffer("f1", "o1");
 
-    const paths = backendMock.mock.calls.map((c) => c[0]);
-    expect(paths).toEqual([
+    expect(backendMock.mock.calls.map((c) => c[0])).toEqual([
       "/api/companies/c1/freight-requests",
       "/api/companies/c1/freight-requests",
       "/api/freight-requests/f1",
       "/api/freight-requests/f1/offers",
-      "/api/freight-requests/f1/offers/o1/accept",
       "/api/freight-requests/f1/cancel",
       "/api/freight-requests/for-me",
-      "/api/freight-requests/nearby",
-      "/api/freight-requests/nearby",
       "/api/freight-requests/f1/accept",
       "/api/freight-requests/f1/decline",
       "/api/freight-requests/f1/decline",
-      "/api/freight-requests/f1/offers",
-      "/api/freight-requests/f1/offers/o1",
     ]);
-    expect(backendMock.mock.calls[8]![1]).toEqual({ query: { lat: 1, lng: 2, radiusMeters: 1000 } });
+    expect(backendMock.mock.calls[6]![1]).toEqual({ method: "POST", body: { vehicleId: "v1" } });
+    expect(backendMock.mock.calls[7]![1]).toEqual({ method: "POST", body: { reason: null } });
+    expect(backendMock.mock.calls[8]![1]).toEqual({ method: "POST", body: { reason: "sem espaço" } });
+  });
+
+  it("rotas de gestão da empresa e convite por código", async () => {
+    backendMock.mockResolvedValue({});
+    await companies.listTestCnpjs();
+    await companies.getCompanySummary("c1");
+    await companies.updateCompany("c1", { tradeName: "Loja", phone: null });
+    await companies.refreshCompany("c1");
+    await companies.deleteCompany("c1");
+    await companies.changeMemberRole("c1", "m1", "OWNER");
+    await companies.transferOwnership("c1", "m1");
+    await companies.createInviteCode("c1");
+    await companies.listInviteCodes("c1");
+    await companies.revokeInviteCode("c1", "k1");
+    await companies.joinCompany("ABCD-EFGH");
+
+    expect(backendMock.mock.calls).toEqual([
+      ["/api/companies/test-cnpjs"],
+      ["/api/companies/c1/summary"],
+      ["/api/companies/c1", { method: "PATCH", body: { tradeName: "Loja", phone: null } }],
+      ["/api/companies/c1/refresh", { method: "POST" }],
+      ["/api/companies/c1", { method: "DELETE" }],
+      ["/api/companies/c1/members/m1/role", { method: "PUT", body: { role: "OWNER" } }],
+      ["/api/companies/c1/transfer", { method: "POST", body: { memberId: "m1" } }],
+      ["/api/companies/c1/invite-codes", { method: "POST" }],
+      ["/api/companies/c1/invite-codes"],
+      ["/api/companies/c1/invite-codes/k1", { method: "DELETE" }],
+      ["/api/companies/join", { method: "POST", body: { code: "ABCD-EFGH" } }],
+    ]);
   });
 });
 
