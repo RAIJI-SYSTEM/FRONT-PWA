@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Check, KeyRound } from 'lucide-react';
+import { KeyRound } from 'lucide-react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -13,7 +13,7 @@ import Typography from '@mui/material/Typography';
 import DeliveryKeyword from '@/features/delivery/components/DeliveryKeyword';
 import { fromBrazilLocal, toCents } from '@/services/backend/client';
 import { usePolling } from '@/hooks/usePolling';
-import { acceptFreightOffer, cancelFreight, getFreight, listFreightOffers } from '@/services/companies';
+import { cancelFreight, getFreight, listFreightOffers } from '@/services/companies';
 import { getDeliveryApi } from '@/services/deliveries';
 import { formatCurrency } from '@/utils/formatCurrency';
 import { formatDate, formatTime } from '@/utils/formatDate';
@@ -29,7 +29,7 @@ const loadFreight = async (id: string) => {
 
 const pill = { borderRadius: 999, textTransform: 'none', fontWeight: 600 } as const;
 
-/** Um frete da empresa: ofertas (pedido público), escolher, cancelar; fechado = códigos da encomenda */
+/** Um frete da empresa: proposta direta (cancelar enquanto aberta) ou pedido público antigo (só histórico); fechado = códigos da encomenda */
 export default function FreightDetailScreen({ freightId }: { freightId: string }) {
   // Ofertas chegam a qualquer momento: consulta a cada 20s
   const [round, setRound] = useState(0);
@@ -124,18 +124,6 @@ export default function FreightDetailScreen({ freightId }: { freightId: string }
                   {o.status !== 'PENDING' && <Chip size="small" label={OFFER_STATUS[o.status]} />}
                 </Stack>
               </Stack>
-              {open && o.status === 'PENDING' && (
-                <Button
-                  size="small"
-                  variant="contained"
-                  startIcon={<Check size={16} />}
-                  disabled={busy}
-                  sx={{ ...pill, mt: 1 }}
-                  onClick={() => run(() => acceptFreightOffer(freight.id, o.id), 'Frete fechado! A viagem foi criada para o motorista.')}
-                >
-                  Escolher esta oferta
-                </Button>
-              )}
             </Paper>
           ))}
         </Stack>

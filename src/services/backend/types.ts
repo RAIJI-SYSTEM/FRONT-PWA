@@ -243,7 +243,39 @@ export interface CompanyApi {
   mainActivity: string | null;
   city: string | null;
   state: string | null;
+  phone: string | null;
   myRole: MemberRole;
+}
+
+/** CNPJ fantasia aceito sem a Receita (só com a chave de testes ligada no servidor) */
+export interface TestCnpjApi {
+  cnpj: string;
+  cnpjFormatted: string;
+  name: string;
+  kind: CompanyKind;
+  city: string | null;
+  state: string | null;
+  registered: boolean;
+}
+
+/** Código de convite (uso único, 7 dias) */
+export interface InviteCodeApi {
+  id: string;
+  code: string;
+  expiresAt: string;
+  createdAt: string;
+}
+
+/** Números do painel da empresa (centavos; mês no calendário de Brasília) */
+export interface CompanySummaryApi {
+  activeDeliveries: number;
+  awaitingPayment: number;
+  awaitingPaymentCents: number;
+  openRequests: number;
+  offersToChoose: number;
+  pendingProposals: number;
+  spentMonthCents: number;
+  deliveredMonth: number;
 }
 
 export interface CnpjPreviewApi {
@@ -387,6 +419,8 @@ export interface BoardApi {
   /** Carona do motorista que passa pelo caminho */
   matchingRide: { id: string; originCity: string; destinationCity: string; departureDate: string } | null;
   notes: string | null;
+  /** Valor sugerido por quem pediu (referência) */
+  suggestedPrice: number | null;
   size: PackageSizeApi | null;
   description: string | null;
   weightKg: number | null;

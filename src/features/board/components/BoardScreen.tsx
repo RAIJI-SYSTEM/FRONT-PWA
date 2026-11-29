@@ -88,6 +88,7 @@ export default function BoardScreen({ requestId }: { requestId: string }) {
           {request.weightKg !== null && ` · ${String(request.weightKg).replace('.', ',')} kg`}
           {request.fragile ? ' · frágil' : ''}
           {request.companyName ? ` · ${request.companyName}` : ''}
+          {request.suggestedPrice !== null ? ` · sugerido ${formatCurrency(toCents(request.suggestedPrice))}` : ''}
         </Typography>
         {request.recipientName && (
           <Typography variant="body2" color="text.secondary">

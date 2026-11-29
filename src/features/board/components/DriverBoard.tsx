@@ -1,12 +1,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
-import { Building2, Car, ChevronRight, Inbox, LocateFixed, MapPin, Package, Route, Send } from 'lucide-react';
+import { Car, Inbox, LocateFixed, MapPin, Package, Route, Send } from 'lucide-react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import ButtonBase from '@mui/material/ButtonBase';
 import Chip from '@mui/material/Chip';
 import CircularProgress from '@mui/material/CircularProgress';
 import Dialog from '@mui/material/Dialog';
@@ -27,7 +25,6 @@ import { usePolling } from '@/hooks/usePolling';
 import { fromBrazilLocal, toCents } from '@/services/backend/client';
 import type { BoardApi, BoardKindApi } from '@/services/backend/types';
 import { listBoardOffered, listBoardRegion, offerOnBoard, withdrawBoardOffer } from '@/services/board';
-import { listFreightsNearby } from '@/services/companies';
 import { getDriverAccount } from '@/services/driverMode';
 import { formatPlate } from '@/utils/driverValidation';
 import { formatCurrency } from '@/utils/formatCurrency';
@@ -42,16 +39,15 @@ const POLL_MS = 15_000;
 const keepPolling = () => true;
 
 async function load(position: Position | null) {
-  const [region, offered, freights, account] = await Promise.all([
+  const [region, offered, account] = await Promise.all([
     listBoardRegion(position),
     listBoardOffered(),
-    position ? listFreightsNearby(position.lat, position.lng).catch(() => []) : Promise.resolve([]),
     getDriverAccount().catch(() => null),
   ]);
   // Minhas ofertas ainda abertas continuam na lista mesmo fora da região (mudei de lugar)
   const ids = new Set(region.map((r) => r.id));
   const waiting = offered.filter((r) => !ids.has(r.id) && r.status === 'OPEN' && r.myOffer?.status === 'PENDING');
-  return { requests: [...region, ...waiting], freights: freights.length, vehicles: account?.vehicles ?? [] };
+  return { requests: [...region, ...waiting], vehicles: account?.vehicles ?? [] };
 }
 
 /**
@@ -132,20 +128,6 @@ export default function DriverBoard({ kind }: { kind: BoardKindApi | null }) {
         </Alert>
       )}
 
-      {data.freights > 0 && kind !== 'SEAT' && (
-        <ButtonBase
-          component={Link}
-          href="/motorista/fretes"
-          sx={{ p: 1.5, gap: 1.5, borderRadius: 3, justifyContent: 'flex-start', bgcolor: 'rgba(var(--mui-palette-primary-mainChannel) / 0.1)' }}
-        >
-          <Building2 size={20} />
-          <Typography variant="body2" sx={{ fontWeight: 600, flex: 1, textAlign: 'left' }}>
-            {data.freights === 1 ? '1 frete de empresa perto de você' : `${data.freights} fretes de empresas perto de você`}
-          </Typography>
-          <ChevronRight size={18} />
-        </ButtonBase>
-      )}
-
       {requests.length === 0 ? (
         <StatusScreen
           icon={Inbox}
@@ -201,6 +183,7 @@ function BoardCard({ request: r, busy, onOffer, onWithdraw }: { request: BoardAp
       <RouteSummary origin={`${r.originCity}/${r.originState}`} destination={`${r.destinationCity}/${r.destinationState}`} />
 
       <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1, mt: 1.5 }}>
+        {r.suggestedPrice !== null && <Chip size="small" color="success" variant="outlined" label={`Sugere ${formatCurrency(toCents(r.suggestedPrice))}`} />}
         {r.distanceMeters !== null && <Chip size="small" variant="outlined" icon={<MapPin size={14} />} label={`Saída a ${boardKm(r.distanceMeters)}`} />}
         {r.matchingRide && <Chip size="small" color="primary" icon={<Route size={14} />} label="No caminho da sua carona" />}
         {size && <Chip size="small" variant="outlined" label={size.label} />}

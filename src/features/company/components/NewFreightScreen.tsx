@@ -19,7 +19,9 @@ import PackageSizePicker from '@/features/delivery/components/PackageSizePicker'
 import { MAX_WEIGHT_KG } from '@/features/delivery/packageSizes';
 import PlaceAutocomplete from '@/features/ride/components/PlaceAutocomplete';
 import type { DeliveryApi, PackageSizeApi } from '@/services/backend/types';
+import { publishOnBoard, BOARD_MIN_MINUTES } from '@/services/board';
 import { createFreight } from '@/services/companies';
+import { routes } from '@/utils/routes';
 import { listMyDeliveries } from '@/services/deliveries';
 import { stateOf } from '@/services/driverMode';
 import type { PackageSize } from '@/types/delivery';
@@ -33,7 +35,7 @@ const toFreightPlace = (p: Place) => ({
   state: stateOf(p),
   latitude: p.coordinates[1],
   longitude: p.coordinates[0],
-  address: p.address ? `${p.name}, ${p.address}` : p.name,
+  address: (p.address ? `${p.name}, ${p.address}` : p.name).slice(0, 255),
 });
 
 /**
@@ -85,12 +87,37 @@ export default function NewFreightScreen({ companyId }: { companyId: string }) {
     if (!recipientName.trim() || recipientPhone.replace(/\D/g, '').length < 10) return setError('Informe nome e telefone de quem recebe.');
     if (mode === 'direct' && !driverSub) return setError('Escolha o motorista.');
     if (mode === 'direct' && (!priceCents || Number.isNaN(priceCents))) return setError('Na proposta direta, informe o valor.');
+    if (Number.isNaN(priceCents)) return setError('Valor inválido.');
+    if (mode === 'public' && Date.parse(when) < Date.now() + BOARD_MIN_MINUTES * 60_000)
+      return setError('No mural, a coleta precisa ser daqui a pelo menos 1 hora.');
 
     setSaving(true);
     try {
+      if (mode === 'public') {
+        // Vários motoristas oferecem: é um pedido do mural em nome da empresa
+        const request = await publishOnBoard({
+          kind: 'PACKAGE',
+          origin,
+          destination,
+          at: new Date(when).toISOString(),
+          companyId,
+          suggestedPriceCents: priceCents || null,
+          details: {
+            size,
+            description: description.trim(),
+            weightKg: kg,
+            fragile,
+            recipientName: recipientName.trim(),
+            recipientPhone,
+            notes: notes.trim() || undefined,
+          },
+        });
+        router.push(routes.board(request.id));
+        return;
+      }
       const created = await createFreight(companyId, {
-        targetDriverSub: mode === 'direct' ? driverSub : null,
-        offeredPrice: priceCents && !Number.isNaN(priceCents) ? priceCents / 100 : null,
+        targetDriverSub: driverSub,
+        offeredPrice: (priceCents ?? 0) / 100,
         origin: toFreightPlace(origin),
         destination: toFreightPlace(destination),
         desiredDate: new Date(when),
@@ -123,13 +150,13 @@ export default function NewFreightScreen({ companyId }: { companyId: string }) {
       </ToggleButtonGroup>
       <Typography variant="body2" color="text.secondary">
         {mode === 'public'
-          ? 'Motoristas perto da coleta veem o pedido e mandam um valor. Você escolhe a melhor oferta.'
+          ? 'Vai para o mural: motoristas perto da coleta ou com viagem no caminho mandam um valor. Qualquer gestor escolhe.'
           : 'Proposta com valor para um motorista que já levou encomendas da empresa. Ele aceita ou recusa.'}
       </Typography>
 
       {mode === 'direct' &&
         (knownDrivers.length === 0 ? (
-          <Alert severity="info">Ainda não há motoristas que levaram encomendas da empresa. Use o pedido público.</Alert>
+          <Alert severity="info">Ainda não há motoristas que levaram encomendas da empresa. Use “Motoristas se oferecem” (mural).</Alert>
         ) : (
           <TextField select label="Motorista" value={driverSub} onChange={(e) => setDriverSub(e.target.value)}>
             {knownDrivers.map(([sub, name]) => (
@@ -156,7 +183,7 @@ export default function NewFreightScreen({ companyId }: { companyId: string }) {
       <TextField label="Quem recebe" value={recipientName} onChange={(e) => setRecipientName(e.target.value)} />
       <TextField label="Telefone de quem recebe" value={recipientPhone} onChange={(e) => setRecipientPhone(e.target.value)} slotProps={{ htmlInput: { inputMode: 'tel' } }} />
       <TextField
-        label={mode === 'direct' ? 'Valor oferecido' : 'Valor de referência (opcional)'}
+        label={mode === 'direct' ? 'Valor oferecido' : 'Valor sugerido (opcional)'}
         value={price}
         onChange={(e) => setPrice(sanitizeMoneyInput(e.target.value))}
         slotProps={{ htmlInput: { inputMode: 'decimal' }, input: { startAdornment: <InputAdornment position="start">R$</InputAdornment> } }}
@@ -174,7 +201,7 @@ export default function NewFreightScreen({ companyId }: { companyId: string }) {
           startIcon={saving ? <CircularProgress size={20} color="inherit" /> : <Send size={18} />}
           sx={{ ...pillButton, boxShadow: 3 }}
         >
-          {mode === 'direct' ? 'Enviar proposta' : 'Publicar pedido de frete'}
+          {mode === 'direct' ? 'Enviar proposta' : 'Publicar no mural'}
         </Button>
       </ActionBar>
     </Stack>

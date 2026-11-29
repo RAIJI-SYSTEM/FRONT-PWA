@@ -26,9 +26,11 @@ interface PublishInput {
   at: string;
   details?: PackageDetails;
   companyId?: string | null;
+  /** Valor sugerido (referência para os motoristas), em centavos */
+  suggestedPriceCents?: number | null;
 }
 
-export const publishOnBoard = ({ kind, origin, destination, at, details, companyId }: PublishInput) =>
+export const publishOnBoard = ({ kind, origin, destination, at, details, companyId, suggestedPriceCents }: PublishInput) =>
   backend<BoardApi>('/api/board', {
     method: 'POST',
     body: {
@@ -47,6 +49,7 @@ export const publishOnBoard = ({ kind, origin, destination, at, details, company
       },
       companyId: companyId ?? null,
       notes: details?.notes ?? null,
+      suggestedPrice: suggestedPriceCents ? toReais(suggestedPriceCents) : null,
     },
   });
 
