@@ -1,0 +1,123 @@
+# =============================================================================
+# Deploy DEV do front (main -> container "front" na máquina borda da AWS).
+#
+# testes -> imagem no ECR (raiji-front: dev-<sha>) -> troca só o front na borda
+# (os outros serviços da borda não reiniciam). A borda precisa ter sido
+# publicada antes (workflow "Deploy BORDA" do repositório do monolito).
+#
+# Variables: AWS_EC2_HOST_DEV, PUBLIC_API_URL_DEV, PUBLIC_FRONT_URL_DEV,
+#   STRIPE_PUBLISHABLE_KEY_DEV (opcional, pk_test_), MAPBOX_TOKEN_DEV (opcional)
+# Secrets: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY; Environment "dev": AWS_SSH_KEY_DEV
+# =============================================================================
+name: Deploy DEV (main -> AWS front)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-front-dev
+  cancel-in-progress: false
+
+env:
+  ECR_REPOSITORY: raiji-front
+  IMAGE_TAG: dev-${{ github.sha }}
+  MONOLITH_REPO: RAIJI-SYSTEM/AVXAE-CORE-MONOLITH
+
+jobs:
+  tests:
+    name: Tipos, lint e testes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit -p .
+      - run: npx eslint src --quiet
+      - run: npx vitest run
+
+  deploy:
+    name: Imagem + deploy do front na borda
+    needs: tests
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scripts de deploy (repositório do monolito)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.MONOLITH_REPO }}
+          ref: develop
+          path: .monolith
+          sparse-checkout: |
+            scripts/aws
+            infra/aws
+      - name: Região e variáveis
+        env:
+          BORDA_HOST: ${{ vars.AWS_EC2_HOST_DEV }}
+          PUBLIC_API_URL: ${{ vars.PUBLIC_API_URL_DEV }}
+          PUBLIC_FRONT_URL: ${{ vars.PUBLIC_FRONT_URL_DEV }}
+          STRIPE_PK: ${{ vars.STRIPE_PUBLISHABLE_KEY_DEV }}
+        run: |
+          set -a; . .monolith/infra/aws/aws-config.env; set +a
+          echo "AWS_REGION_NAME=${AWS_REGION:?}" >> "$GITHUB_ENV"
+          for v in BORDA_HOST PUBLIC_API_URL PUBLIC_FRONT_URL; do
+            [[ -n "${!v}" ]] || { echo "::error::variable $v (sufixo _DEV) não configurada"; exit 1; }
+          done
+          if [[ -n "$STRIPE_PK" && "$STRIPE_PK" != pk_test_* ]]; then
+            echo "::error::STRIPE_PUBLISHABLE_KEY_DEV precisa ser de testes (pk_test_...)"; exit 1
+          fi
+          mkdir -p scripts/aws && cp .monolith/scripts/aws/maquina.sh .monolith/scripts/aws/maquina-remote.sh scripts/aws/
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION_NAME }}
+      - name: Login no ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - uses: docker/setup-buildx-action@v3
+      - name: Build & push (endereços públicos embutidos no build)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          build-args: |
+            NEXT_PUBLIC_KEYCLOAK_URL=${{ vars.PUBLIC_API_URL_DEV }}
+            NEXT_PUBLIC_KEYCLOAK_REALM=raiji
+            NEXT_PUBLIC_KEYCLOAK_CLIENT_ID=raiji-api
+            NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=${{ vars.STRIPE_PUBLISHABLE_KEY_DEV }}
+            NEXT_PUBLIC_MAPBOX_TOKEN=${{ vars.MAPBOX_TOKEN_DEV }}
+            NEXT_PUBLIC_APP_VERSION=dev-${{ github.sha }}
+          tags: |
+            ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ env.IMAGE_TAG }}
+            ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:dev-current
+          cache-from: type=gha,scope=front-dev
+          cache-to: type=gha,mode=max,scope=front-dev
+      - name: Trocar o front na borda (maquina.sh)
+        env:
+          MACHINE: borda
+          ENVIRONMENT: dev
+          BORDA_HOST: ${{ vars.AWS_EC2_HOST_DEV }}
+          SSH_PRIVATE_KEY: ${{ secrets.AWS_SSH_KEY_DEV }}
+          ONLY_SERVICE: front
+          TAG_KEY: FRONT_IMAGE_TAG
+          TAG_VALUE: ${{ env.IMAGE_TAG }}
+        run: ./scripts/aws/maquina.sh
+      - name: Conferir de fora
+        env:
+          URL: ${{ vars.PUBLIC_FRONT_URL_DEV }}
+        run: |
+          for i in $(seq 1 18); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' -L "$URL/" || true)"
+            [[ "$code" == 200 ]] && { echo "front no ar ✔ ($URL)"; exit 0; }
+            echo "tentativa $i: HTTP $code"; sleep 10
+          done
+          exit 1
