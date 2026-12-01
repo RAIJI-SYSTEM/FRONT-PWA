@@ -1,0 +1,112 @@
+# =============================================================================
+# CI do front (FRONT-PWA)
+#   1. lint       -> ESLint (Next)
+#   2. tests      -> Vitest (unit + ui) com cobertura e thresholds
+#   3. build      -> next build (garante que a PWA compila para produção)
+#   4. e2e        -> Playwright contra uma URL informada (manual)
+#   5. mutation   -> StrykerJS (manual)
+# =============================================================================
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, develop, "test/**"]
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: "URL do ambiente para os testes E2E"
+        required: false
+        default: "http://localhost:3000"
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Lint + testes + build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependências
+        # O projeto usa Vitest 4 com jest-dom 8 (peer opcional Vitest 5).
+        run: npm ci --legacy-peer-deps
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Testes com cobertura
+        run: npm run coverage
+
+      - name: Build de produção
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+      - name: Publicar cobertura
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: front-coverage
+          path: coverage/
+          if-no-files-found: warn
+          retention-days: 14
+
+  e2e:
+    name: E2E (Playwright)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: e2e
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Rodar E2E
+        run: npx playwright test
+        env:
+          E2E_BASE_URL: ${{ inputs.base_url }}
+          E2E_USER: ${{ secrets.E2E_USER }}
+          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: front-e2e-report
+          path: e2e/report/
+          retention-days: 14
+
+  mutation:
+    name: Teste de mutação (manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - run: npx stryker run
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: front-mutation
+          path: reports/mutation/
+          retention-days: 14

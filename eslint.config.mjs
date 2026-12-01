@@ -14,6 +14,12 @@ const eslintConfig = defineConfig([
     "android/**",
     "build/**",
     "next-env.d.ts",
+    // Artefatos de teste e ambientes virtuais (não são código da aplicação)
+    "coverage/**",
+    "reports/**",
+    "test-results/**",
+    "load-tests/**",
+    "e2e/**",
   ]),
 ]);
 
