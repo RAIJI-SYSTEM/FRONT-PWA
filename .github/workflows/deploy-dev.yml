@@ -39,6 +39,9 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
+      # Os tipos das rotas (RouteContext) são gerados pelo Next; num checkout limpo
+      # eles ainda não existem e o tsc falharia.
+      - run: npx next typegen
       - run: npx tsc --noEmit -p .
       - run: npx eslint src --quiet
       - run: npx vitest run
