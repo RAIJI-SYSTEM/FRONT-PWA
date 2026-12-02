@@ -10,14 +10,14 @@ const isOpen = (ride: RideApi) =>
  * ("2026-11-21"). Busca pelo nome da cidade no backend.
  */
 export async function searchTrips(from: string, to?: string, date?: string) {
-  const start = date ? new Date(`${date}T00:00:00`) : new Date();
-  const end = date ? new Date(`${date}T23:59:59`) : undefined;
+  // O dia escolhido já é um dia de Brasília (o backend guarda os horários assim):
+  // converter "meia-noite do aparelho" pularia as primeiras horas fora desse fuso.
   const page = await backend<{ content: RideApi[] }>('/api/rides', {
     query: {
       originCity: from,
       destinationCity: to || undefined,
-      departureFrom: toBrazilLocal(start),
-      departureTo: end ? toBrazilLocal(end) : undefined,
+      departureFrom: date ? `${date}T00:00:00` : toBrazilLocal(new Date()),
+      departureTo: date ? `${date}T23:59:59` : undefined,
       size: 50,
     },
   });

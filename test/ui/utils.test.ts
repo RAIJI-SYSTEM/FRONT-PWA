@@ -63,7 +63,8 @@ describe("formatCurrency", () => {
 });
 
 describe("formatDate", () => {
-  const iso = "2026-10-12T14:32:00-03:00";
+  // 12/10/2026 14:32 no fuso da máquina (formatTime mostra a hora do aparelho)
+  const iso = new Date(2026, 9, 12, 14, 32).toISOString();
 
   it("formata data e hora", () => {
     expect(formatDate(iso)).toMatch(/12/);

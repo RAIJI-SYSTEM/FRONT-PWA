@@ -365,8 +365,15 @@ describe("pedidos e trabalhos", () => {
   });
 
   it("marca quando é 'agora' ou agendado", async () => {
-    const soon = new Date(Date.now() + 30 * 60_000);
-    const wallClock = `${soon.getFullYear()}-${String(soon.getMonth() + 1).padStart(2, "0")}-${String(soon.getDate()).padStart(2, "0")}T${String(soon.getHours()).padStart(2, "0")}:${String(soon.getMinutes()).padStart(2, "0")}:00`;
+    // O backend manda o horário de Brasília sem fuso: monta "daqui a 30 min" em
+    // Brasília (e não no fuso da máquina, que no GitHub é UTC).
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: "America/Sao_Paulo", hourCycle: "h23",
+        year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+      }).formatToParts(new Date(Date.now() + 30 * 60_000)).map((p) => [p.type, p.value]),
+    );
+    const wallClock = `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:00`;
     routeFor([rideApi({ departureDate: wallClock })], [bookingApi()], []);
     expect((await dm.listRegionRequests())[0]!.when.type).toBe("now");
 
