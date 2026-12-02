@@ -115,12 +115,16 @@ jobs:
       - name: Clonar monólito e chat (stack)
         run: |
           BRANCH="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
-          for repo in AVXAE-CORE-MONOLITH MESSAGE-SERVICE; do
-            dir="$RUNNER_TEMP/$(echo "$repo" | tr '[:upper:]' '[:lower:]')"
-            git clone --depth 1 --branch "$BRANCH" \
-              "https://github.com/RAIJI-SYSTEM/${repo}.git" "$dir" \
-              || git clone --depth 1 "https://github.com/RAIJI-SYSTEM/${repo}.git" "$dir"
-          done
+          # A integração do monólito é a `develop` (a `main` dele é antiga): na `main`
+          # deste repositório, ou sem branch de mesmo nome, usa a `develop` do monólito.
+          MONO_BRANCH="$BRANCH"; [ "$BRANCH" = main ] && MONO_BRANCH=develop
+          git clone --depth 1 --branch "$MONO_BRANCH" \
+            https://github.com/RAIJI-SYSTEM/AVXAE-CORE-MONOLITH.git "$RUNNER_TEMP/avxae-core-monolith" \
+            || git clone --depth 1 --branch develop \
+            https://github.com/RAIJI-SYSTEM/AVXAE-CORE-MONOLITH.git "$RUNNER_TEMP/avxae-core-monolith"
+          git clone --depth 1 --branch "$BRANCH" \
+            https://github.com/RAIJI-SYSTEM/MESSAGE-SERVICE.git "$RUNNER_TEMP/message-service" \
+            || git clone --depth 1 https://github.com/RAIJI-SYSTEM/MESSAGE-SERVICE.git "$RUNNER_TEMP/message-service"
 
       - name: Subir stack completa
         env:
@@ -232,12 +236,16 @@ jobs:
       - name: Clonar monólito e chat (stack)
         run: |
           BRANCH="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
-          for repo in AVXAE-CORE-MONOLITH MESSAGE-SERVICE; do
-            dir="$RUNNER_TEMP/$(echo "$repo" | tr '[:upper:]' '[:lower:]')"
-            git clone --depth 1 --branch "$BRANCH" \
-              "https://github.com/RAIJI-SYSTEM/${repo}.git" "$dir" \
-              || git clone --depth 1 "https://github.com/RAIJI-SYSTEM/${repo}.git" "$dir"
-          done
+          # A integração do monólito é a `develop` (a `main` dele é antiga): na `main`
+          # deste repositório, ou sem branch de mesmo nome, usa a `develop` do monólito.
+          MONO_BRANCH="$BRANCH"; [ "$BRANCH" = main ] && MONO_BRANCH=develop
+          git clone --depth 1 --branch "$MONO_BRANCH" \
+            https://github.com/RAIJI-SYSTEM/AVXAE-CORE-MONOLITH.git "$RUNNER_TEMP/avxae-core-monolith" \
+            || git clone --depth 1 --branch develop \
+            https://github.com/RAIJI-SYSTEM/AVXAE-CORE-MONOLITH.git "$RUNNER_TEMP/avxae-core-monolith"
+          git clone --depth 1 --branch "$BRANCH" \
+            https://github.com/RAIJI-SYSTEM/MESSAGE-SERVICE.git "$RUNNER_TEMP/message-service" \
+            || git clone --depth 1 https://github.com/RAIJI-SYSTEM/MESSAGE-SERVICE.git "$RUNNER_TEMP/message-service"
 
       - name: Subir stack completa
         env:
