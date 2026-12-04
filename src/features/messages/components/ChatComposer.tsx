@@ -14,6 +14,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { uploadFile } from '@/services/uploads';
+import { rememberSent } from '../localMedia';
 import type { Attachment } from '@/types/message';
 import {
   ACCEPT_DOCUMENTS,
@@ -76,6 +77,7 @@ export default function ChatComposer({ conversationId, placeholder, quickReplies
     setSendingVoice(true);
     try {
       const attachment = await uploadFile(conversationId, recording.file, { durationSeconds: recording.durationSeconds });
+      void rememberSent(attachment.id, recording.file);
       onSend({ text: '', attachments: [attachment] });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível enviar o áudio.');
@@ -142,6 +144,8 @@ export default function ChatComposer({ conversationId, placeholder, quickReplies
 
   const send = () => {
     if (!canSend) return;
+    // Quem envia guarda a própria cópia (não depende do S3, que apaga em ~24 h)
+    drafts.forEach((d) => d.status === 'ready' && d.attachment && void rememberSent(d.attachment.id, d.file));
     onSend({ text: text.trim(), attachments: ready });
     setText('');
     drafts.forEach((d) => d.previewUrl && URL.revokeObjectURL(d.previewUrl));

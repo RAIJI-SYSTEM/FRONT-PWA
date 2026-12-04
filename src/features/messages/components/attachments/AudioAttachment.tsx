@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { Mic, Pause, Play } from 'lucide-react';
+import { Mic, Pause, Play, Trash2 } from 'lucide-react';
 import Box from '@mui/material/Box';
 import ButtonBase from '@mui/material/ButtonBase';
 import IconButton from '@mui/material/IconButton';
@@ -15,7 +15,7 @@ import { apiUrl } from '@/services/api';
 const SPEEDS = [1, 1.5, 2];
 
 /** Player de mensagem de voz: play/pause, posição (arrastável e acessível pelo teclado) e velocidade */
-export default function AudioAttachment({ attachment, mine }: { attachment: Attachment; mine: boolean }) {
+export default function AudioAttachment({ attachment, mine, onForget }: { attachment: Attachment; mine: boolean; onForget?: () => void }) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [current, setCurrent] = useState(0);
@@ -96,13 +96,20 @@ export default function AudioAttachment({ attachment, mine }: { attachment: Atta
             <Mic size={12} />
             <Typography variant="caption">{formatDuration(playing || current > 0 ? current : duration)}</Typography>
           </Stack>
-          <ButtonBase
-            onClick={changeSpeed}
-            aria-label={`Velocidade ${SPEEDS[speedIndex]}x. Alterar velocidade`}
-            sx={{ px: 0.75, borderRadius: 999, typography: 'caption', fontWeight: 700, bgcolor: 'rgba(127 127 127 / 0.2)' }}
-          >
-            {String(SPEEDS[speedIndex]).replace('.', ',')}×
-          </ButtonBase>
+          <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+            <ButtonBase
+              onClick={changeSpeed}
+              aria-label={`Velocidade ${SPEEDS[speedIndex]}x. Alterar velocidade`}
+              sx={{ px: 0.75, borderRadius: 999, typography: 'caption', fontWeight: 700, bgcolor: 'rgba(127 127 127 / 0.2)' }}
+            >
+              {String(SPEEDS[speedIndex]).replace('.', ',')}×
+            </ButtonBase>
+            {onForget && (
+              <IconButton size="small" onClick={onForget} aria-label="Apagar mensagem de voz deste aparelho" sx={{ color: 'inherit', opacity: 0.7, p: 0.25 }}>
+                <Trash2 size={14} />
+              </IconButton>
+            )}
+          </Stack>
         </Stack>
       </Box>
     </Stack>

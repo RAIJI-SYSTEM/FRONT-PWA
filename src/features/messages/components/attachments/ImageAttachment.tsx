@@ -10,7 +10,7 @@ const loadLightbox = () => import('./ImageLightbox');
 const ImageLightbox = dynamic(loadLightbox);
 
 /** Miniatura da foto; ao tocar, abre em tela cheia com opção de baixar */
-export default function ImageAttachment({ attachment }: { attachment: Attachment }) {
+export default function ImageAttachment({ attachment, onForget }: { attachment: Attachment; onForget?: () => void }) {
   const [open, setOpen] = useState(false);
   const [everOpened, setEverOpened] = useState(false);
 
@@ -36,7 +36,20 @@ export default function ImageAttachment({ attachment }: { attachment: Attachment
       </ButtonBase>
 
       {/* Montado só depois do primeiro toque; continua montado para a animação de fechar */}
-      {everOpened && <ImageLightbox attachment={attachment} open={open} onClose={() => setOpen(false)} />}
+      {everOpened && (
+        <ImageLightbox
+          attachment={attachment}
+          open={open}
+          onClose={() => setOpen(false)}
+          onForget={
+            onForget &&
+            (() => {
+              setOpen(false);
+              onForget();
+            })
+          }
+        />
+      )}
     </>
   );
 }
