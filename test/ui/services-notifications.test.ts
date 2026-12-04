@@ -14,10 +14,8 @@ vi.mock("@/services/api", async (importOriginal) => {
 
 import {
   deleteNotification,
-  getNotificationPreferences,
   listNotifications,
   markNotificationsRead,
-  updateNotificationPreferences,
 } from "@/services/notifications";
 
 const notification = (overrides: Record<string, unknown> = {}) => ({
@@ -115,22 +113,5 @@ describe("marcar como lidas / apagar", () => {
     backendMock.mockResolvedValue([]);
     await deleteNotification("driver", "n1");
     expect(backendMock.mock.calls[0]![1]).toMatchObject({ body: { audience: "DRIVER", ids: ["n1"] } });
-  });
-});
-
-describe("preferências", () => {
-  it("lê e atualiza (com ?modo=motorista)", async () => {
-    apiFetchMock.mockResolvedValue({ trips: true });
-    await getNotificationPreferences("driver");
-    expect(apiFetchMock).toHaveBeenCalledWith("/api/notifications/preferences?modo=motorista");
-
-    await getNotificationPreferences("passenger");
-    expect(apiFetchMock).toHaveBeenLastCalledWith("/api/notifications/preferences");
-
-    await updateNotificationPreferences("driver", { promotions: false });
-    expect(apiFetchMock).toHaveBeenLastCalledWith("/api/notifications/preferences?modo=motorista", {
-      method: "PATCH",
-      body: JSON.stringify({ promotions: false }),
-    });
   });
 });

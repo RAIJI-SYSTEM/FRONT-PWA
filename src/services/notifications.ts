@@ -1,10 +1,7 @@
 import type { AppMode } from '@/types/message';
-import type { AppNotification, NotificationCategory, NotificationPreferences } from '@/types/notification';
-import { apiFetch } from './api';
+import type { AppNotification, NotificationCategory } from '@/types/notification';
 import { backend } from './backend/client';
 import type { NotificationApi, NotificationAudience } from './backend/types';
-
-const q = (mode: AppMode) => (mode === 'driver' ? '?modo=motorista' : '');
 
 /** Avisos do backend: no modo passageiro entram também os da empresa; no motorista, os de motorista */
 const audiencesOf = (mode: AppMode): NotificationAudience[] => (mode === 'driver' ? ['DRIVER'] : ['PASSENGER', 'COMPANY']);
@@ -95,8 +92,3 @@ export async function markNotificationsRead(mode: AppMode, ids?: string[]) {
 export const deleteNotification = async (mode: AppMode, id: string) => {
   await markNotificationsRead(mode, [id]);
 };
-
-export const getNotificationPreferences = (mode: AppMode) => apiFetch<NotificationPreferences>(`/api/notifications/preferences${q(mode)}`);
-
-export const updateNotificationPreferences = (mode: AppMode, changes: Partial<NotificationPreferences>) =>
-  apiFetch<NotificationPreferences>(`/api/notifications/preferences${q(mode)}`, { method: 'PATCH', body: JSON.stringify(changes) });

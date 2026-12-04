@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GATEWAY_URL, forwardToGateway, joinSegments } from "@/server/gateway";
 import { modeFromRequest } from "@/server/modeParam";
-import { getPreferences, updatePreferences } from "@/server/notifications";
 
 beforeEach(() => vi.unstubAllGlobals());
 
@@ -69,15 +68,5 @@ describe("modeParam", () => {
     expect(modeFromRequest(new Request("http://x/?modo=motorista"))).toBe("driver");
     expect(modeFromRequest(new Request("http://x/?modo=passageiro"))).toBe("passenger");
     expect(modeFromRequest(new Request("http://x/"))).toBe("passenger");
-  });
-});
-
-describe("preferências de notificação do servidor", () => {
-  it("preferências: lê e atualiza só chaves booleanas conhecidas", () => {
-    expect(getPreferences("driver")).toMatchObject({ promotions: false });
-    const updated = updatePreferences("driver", { promotions: true, trips: "sim" as never, desconhecida: true } as never);
-    expect(updated.promotions).toBe(true);
-    expect(updated.trips).toBe(true);
-    expect((updated as Record<string, unknown>).desconhecida).toBeUndefined();
   });
 });

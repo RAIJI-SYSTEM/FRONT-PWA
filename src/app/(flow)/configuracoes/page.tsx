@@ -7,7 +7,7 @@ import NotificationSettings from '@/features/settings/components/NotificationSet
 import SettingsSection from '@/features/settings/components/SettingsSection';
 import ThemeSettings from '@/features/settings/components/ThemeSettings';
 
-/** Configurações. Aberta pelo modo motorista com ?modo=motorista (as notificações são separadas por modo) */
+/** Configurações. Aberta pelo modo motorista com ?modo=motorista (só muda o botão de voltar) */
 export default function SettingsPage() {
   return (
     <WithSearchParams>
@@ -20,12 +20,8 @@ export default function SettingsPage() {
               <SettingsSection id="aparencia" title="Aparência" description="Escolha como o app deve aparecer. A escolha fica salva neste aparelho.">
                 <ThemeSettings />
               </SettingsSection>
-              <SettingsSection
-                id="notificacoes"
-                title={mode === 'driver' ? 'Notificações do modo motorista' : 'Notificações'}
-                description="Escolha sobre o que você quer ser avisado."
-              >
-                <NotificationSettings mode={mode} />
+              <SettingsSection id="notificacoes" title="Notificações" description="A escolha fica salva neste aparelho e vale para os dois modos.">
+                <NotificationSettings />
               </SettingsSection>
             </Stack>
           </>

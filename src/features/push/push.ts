@@ -5,6 +5,9 @@
  *   registra o aparelho e manda o token ao backend (PUT /api/push/devices).
  * - Ao tocar numa notificação: abre a conversa ou as notificações do modo certo.
  * - Ao sair da conta: remove o token, para o aparelho não receber avisos de outra pessoa.
+ * - "Silenciar notificações" (Configurações): vale só para ESTE aparelho. Tira o token do
+ *   servidor (o celular para de avisar) e registra de novo ao desligar o silêncio. Os avisos
+ *   continuam na tela de Notificações dentro do app.
  *
  * No navegador não faz nada. Sem o google-services.json no build do app, também não: registrar
  * sem ele derruba o app (erro nativo que o try/catch daqui não alcança).
@@ -21,8 +24,23 @@ const CHANNEL_ID = 'raiji'; // o mesmo que o backend usa (FcmSender.ANDROID_CHAN
 let currentToken: string | null = null;
 let registeredFor: string | null = null;
 let listenersReady = false;
+let lastLogin: { userId: string; navigate: Navigate } | null = null;
 
 type Navigate = (href: string) => void;
+
+const MUTED_KEY = 'raiji.push.muted';
+
+/** Notificações silenciadas neste aparelho? */
+export function isPushMuted(): boolean {
+  try {
+    return localStorage.getItem(MUTED_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+/** Há push neste aparelho (app Android com Firebase)? No navegador não há. */
+export const pushSupported = () => PUSH_AVAILABLE && Capacitor.isNativePlatform();
 
 /** Para onde ir ao tocar na notificação */
 export function pushTarget(data: Record<string, unknown> | undefined): string | null {
@@ -66,7 +84,8 @@ async function setupListeners(navigate: Navigate) {
 
 /** Chamado com a pessoa logada (uma vez por conta, mesmo que a tela remonte) */
 export async function initPush(userId: string, navigate: Navigate) {
-  if (!PUSH_AVAILABLE || !Capacitor.isNativePlatform() || registeredFor === userId) return;
+  lastLogin = { userId, navigate };
+  if (!pushSupported() || registeredFor === userId || isPushMuted()) return;
   registeredFor = userId;
   try {
     const { enabled } = await backend<{ enabled: boolean }>('/api/push/devices/status');
@@ -85,11 +104,28 @@ export async function initPush(userId: string, navigate: Navigate) {
   }
 }
 
-/** Antes de sair da conta */
-export async function unregisterPush() {
+/** Tira este aparelho do servidor de push (o token continua válido no Firebase) */
+async function removeToken() {
   const token = currentToken;
   registeredFor = null;
   currentToken = null;
   if (!token || !Capacitor.isNativePlatform()) return;
   await backend('/api/push/devices', { method: 'DELETE', body: { token, platform: Capacitor.getPlatform() } }).catch(() => {});
+}
+
+/** Antes de sair da conta */
+export async function unregisterPush() {
+  lastLogin = null;
+  await removeToken();
+}
+
+/** Liga/desliga o silêncio NESTE aparelho */
+export async function setPushMuted(muted: boolean) {
+  try {
+    localStorage.setItem(MUTED_KEY, String(muted));
+  } catch {
+    /* sem armazenamento: vale só até fechar o app */
+  }
+  if (muted) await removeToken();
+  else if (lastLogin) await initPush(lastLogin.userId, lastLogin.navigate);
 }

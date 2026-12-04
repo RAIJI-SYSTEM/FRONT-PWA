@@ -1,6 +1,6 @@
 import type { AppMode } from './message';
 
-/** Tipos de aviso (cada um pode ser ligado/desligado em Configurações, menos "account") */
+/** Tipos de aviso (usados para filtrar a tela de Notificações) */
 export type NotificationCategory = 'trips' | 'deliveries' | 'payments' | 'messages' | 'promotions' | 'account';
 
 export interface AppNotification {
@@ -14,5 +14,3 @@ export interface AppNotification {
   /** Para onde o toque leva */
   href?: string;
 }
-
-export type NotificationPreferences = Record<Exclude<NotificationCategory, 'account'>, boolean>;
