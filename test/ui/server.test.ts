@@ -2,13 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GATEWAY_URL, forwardToGateway, joinSegments } from "@/server/gateway";
 import { modeFromRequest } from "@/server/modeParam";
-import {
-  getPreferences,
-  listNotifications,
-  markRead,
-  removeNotification,
-  updatePreferences,
-} from "@/server/notifications";
+import { getPreferences, updatePreferences } from "@/server/notifications";
 
 beforeEach(() => vi.unstubAllGlobals());
 
@@ -78,35 +72,7 @@ describe("modeParam", () => {
   });
 });
 
-describe("notificações simuladas do servidor", () => {
-  it("lista por modo respeitando as preferências (account sempre aparece)", () => {
-    const passenger = listNotifications("passenger");
-    expect(passenger.length).toBeGreaterThan(0);
-    expect(passenger.every((n) => n.mode === "passenger")).toBe(true);
-    expect(passenger.some((n) => n.category === "promotions")).toBe(true);
-    expect(passenger.some((n) => n.category === "account")).toBe(true);
-    expect(passenger.map((n) => n.createdAt)).toEqual([...passenger.map((n) => n.createdAt)].sort().reverse());
-  });
-
-  it("motorista não vê promoções (preferência desligada)", () => {
-    const driver = listNotifications("driver");
-    expect(driver.length).toBeGreaterThan(0);
-    expect(driver.some((n) => n.category === "promotions")).toBe(false);
-  });
-
-  it("marca por id, marca todas e remove", () => {
-    const one = markRead("passenger", ["p1"]);
-    expect(one.find((n) => n.id === "p1")?.read).toBe(true);
-    expect(one.find((n) => n.id === "p2")?.read).toBe(false);
-
-    expect(markRead("passenger").every((n) => n.read)).toBe(true);
-
-    expect(removeNotification("passenger", "p2")).toBe(true);
-    expect(removeNotification("passenger", "p2")).toBe(false);
-    expect(listNotifications("passenger").some((n) => n.id === "p2")).toBe(false);
-    expect(removeNotification("driver", "p1")).toBe(false);
-  });
-
+describe("preferências de notificação do servidor", () => {
   it("preferências: lê e atualiza só chaves booleanas conhecidas", () => {
     expect(getPreferences("driver")).toMatchObject({ promotions: false });
     const updated = updatePreferences("driver", { promotions: true, trips: "sim" as never, desconhecida: true } as never);

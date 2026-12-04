@@ -1,23 +1,33 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import Link from 'next/link';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import Carousel from '@/components/Carousel';
 import ActivityCard from '@/features/activities/components/ActivityCard';
+import { listOngoingActivities } from '@/services/activities';
 import type { Activity } from '@/types/activity';
 
 const MAX_ITEMS = 3;
 
-interface OngoingActivitiesProps {
-  activities: Activity[];
-}
+/** Viagens e encomendas da pessoa que estão acontecendo ou prestes a começar (dados da API) */
+export default function OngoingActivities() {
+  const [activities, setActivities] = useState<Activity[] | null>(null);
 
-export default function OngoingActivities({ activities }: OngoingActivitiesProps) {
-  const items = activities.slice(0, MAX_ITEMS);
+  useEffect(() => {
+    let active = true;
+    listOngoingActivities().then((list) => active && setActivities(list));
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const items = (activities ?? []).slice(0, MAX_ITEMS);
 
   return (
     <Box component="section" aria-labelledby="ongoing-title">
@@ -30,7 +40,9 @@ export default function OngoingActivities({ activities }: OngoingActivitiesProps
         </Button>
       </Stack>
 
-      {items.length > 0 ? (
+      {activities === null ? (
+        <Skeleton variant="rounded" height={168} sx={{ borderRadius: 5 }} aria-label="Carregando viagens e encomendas" />
+      ) : items.length > 0 ? (
         <Carousel aria-label="Viagens e encomendas em andamento">
           {items.map((activity) => (
             <ActivityCard key={`${activity.kind}-${activity.id}`} activity={activity} />

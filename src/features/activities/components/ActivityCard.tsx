@@ -94,7 +94,7 @@ export default function ActivityCard({ activity }: ActivityCardProps) {
           {isTrip ? (
             activity.driverName && (
               <Typography variant="body2" color="text.secondary" sx={{ mt: 'auto' }}>
-                {activity.driverName} · {activity.vehicle}
+                {[activity.driverName, activity.vehicle].filter(Boolean).join(' · ')}
               </Typography>
             )
           ) : (
