@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { loginViaKeycloak, pause, settle, showCaption } from "../helpers/accounts";
 
 /**
  * E2E de navegador do FRONT-PWA com login real no Keycloak.
@@ -6,27 +7,23 @@ import { test, expect } from "@playwright/test";
  */
 test.describe("FRONT-PWA — navegador", () => {
   test("login no Keycloak, início e navegação autenticada", async ({ page }) => {
-    await page.goto("/login");
-    await expect(page.getByText("Viaje e envie,")).toBeVisible();
+    await loginViaKeycloak(page, { email: "teste", password: "teste123" });
 
-    await page.getByRole("button", { name: /Entrar com e-mail/i }).click();
-    await page.waitForURL(/realms\/raiji\/protocol\/openid-connect\/auth/, { timeout: 30_000 });
-
-    await page.locator("#username").fill("teste");
-    await page.locator("#password").fill("teste123");
-    await page.locator("#kc-login").click();
-
-    await page.waitForURL(/\/homepage/, { timeout: 30_000 });
     await expect(page.getByText("Motoristas, códigos ou viagens")).toBeVisible();
     await expect(page.getByText("Acontecendo agora")).toBeVisible();
+    await showCaption(page, "Homepage autenticada — procurando corrida ou encomenda");
+    await pause(page, 900);
 
     // A sessão persiste no reload (localStorage/OIDC)
     await page.reload();
     await expect(page.getByText("Motoristas, códigos ou viagens")).toBeVisible();
+    await settle(page, 700);
 
-    for (const path of ["/corridas", "/mural", "/mensagens"]) {
+    for (const [index, path] of ["/corridas", "/mural", "/mensagens"].entries()) {
+      await showCaption(page, `Navegando para ${path} (${index + 1}/3)`);
       await page.goto(path);
       await expect(page, `página ${path} deveria continuar autenticada`).not.toHaveURL(/\/login/);
+      await settle(page, 800);
     }
   });
 });

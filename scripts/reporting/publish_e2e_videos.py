@@ -3,6 +3,7 @@
 import html
 import re
 import shutil
+import subprocess
 import sys
 import unicodedata
 from pathlib import Path
@@ -78,7 +79,34 @@ def clean_name(name: str) -> str:
 
 
 def label_from_dir(name: str) -> str:
-    if name.startswith("ui-"):
+    lower = name.lower()
+    is_journey = lower.startswith("journeys-") or lower.endswith("-journeys")
+    if is_journey:
+        role = lower.removeprefix("journeys-")
+        if role.startswith("admin-"):
+            if "admin-conversa" in role:
+                return "Admin — conversa no chat e moderação"
+            return "Jornada do admin — painel e moderação do chat"
+        if role.startswith("empresa-"):
+            if "convidar" in role or "equipe" in role:
+                return "Empresa — equipe, código e convite"
+            if "editar-nome" in role or "telefone" in role or "dados" in role:
+                return "Empresa — dados cadastrais"
+            return "Jornada da empresa — CNPJ, frete e chat"
+        if role.startswith("motorista-"):
+            if "persiste" in role or "veiculo" in role or "pix" in role or "chave" in role:
+                return "Motorista — veículo e chave Pix"
+            if "inicia-e-finaliza" in role or "gerenciar" in role:
+                return "Motorista — gerenciar viagem (iniciar e finalizar)"
+            return "Jornada do motorista — cadastro, rota, aceite e chat"
+        if role.startswith("passageiro-"):
+            if "busca-por" in role or "codigo" in role:
+                return "Passageiro — perfil, configurações e busca por código"
+            if "cancelamento" in role or "notifica" in role or "recompensa" in role:
+                return "Passageiro — notificações, recompensas e cancelamento"
+            return "Jornada do passageiro — login, busca, reserva e chat"
+        return "Jornada E2E"
+    if name.startswith("ui-") or "autenticar-no-keycloak" in lower:
         return "Login e navegação autenticada"
     match = re.search(r"-tela-(.*?)-pages$", name)
     slug = match.group(1) if match else ""
@@ -94,6 +122,33 @@ def label_from_dir(name: str) -> str:
     text = text.replace("-", " ").replace("_", " ")
     text = re.sub(r"\s+", " ", text).strip()
     return text.capitalize() if text else "Vídeo E2E"
+
+
+def video_duration(path: Path) -> float | None:
+    """Duração em segundos (ffprobe); None se não for possível ler."""
+    try:
+        result = subprocess.run(
+            [
+                "ffprobe", "-v", "error", "-show_entries", "format=duration",
+                "-of", "csv=p=0", str(path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        return float(result.stdout.strip())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def format_duration(seconds: float | None) -> str:
+    if not seconds:
+        return ""
+    if seconds < 60:
+        return f"{seconds:.1f} s".replace(".", ",")
+    minutes, rest = divmod(round(seconds), 60)
+    return f"{minutes} min {rest:02d} s"
 
 
 def main(repo: Path) -> None:
@@ -113,17 +168,22 @@ def main(repo: Path) -> None:
     vdir = dst / "videos"
     vdir.mkdir(exist_ok=True)
     items = []
+    total_seconds = 0.0
     for index, video in enumerate(videos, start=1):
         label = FRIENDLY.get(repo_name, {}).get(index) or label_from_dir(video.parent.name)
         filename = f"{index:02d}-{clean_name(video.parent.name)}.webm"
         shutil.copyfile(video, vdir / filename)
-        items.append((label, filename))
+        duration = video_duration(video)
+        if duration:
+            total_seconds += duration
+        items.append((label, filename, duration))
 
     cards = "\n".join(
         f"<article><h2>{html.escape(label)}</h2>"
         f"<video controls preload='metadata' src='videos/{html.escape(filename)}'></video>"
+        f"<p class='dur'>⏱ {html.escape(format_duration(duration))}</p>"
         f"<p><a href='videos/{html.escape(filename)}'>Abrir vídeo em nova aba</a></p></article>"
-        for label, filename in items
+        for label, filename, duration in items
     ) or "<p>Nenhum vídeo encontrado nesta execução.</p>"
 
     page = f"""<!doctype html><html lang="pt-BR"><meta charset="utf-8">
@@ -134,11 +194,12 @@ h1{{margin-bottom:.25rem}} .sub{{color:#4b5563}}
 .grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:1rem;margin-top:1.5rem}}
 article{{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:1rem}}
 h2{{font-size:.95rem;min-height:2.4em}} video{{width:100%;border-radius:8px;background:#000}}
+.dur{{color:#059669;font-weight:700;margin:.5rem 0 0}}
 a{{color:#1d4ed8;font-weight:600}}
 </style>
 <p><a href="index.html">← Relatório Playwright</a></p>
 <h1>Vídeos E2E — {html.escape(display)}</h1>
-<p class="sub">{len(items)} vídeo(s) gerado(s) pela execução dos testes.</p>
+<p class="sub">{len(items)} vídeo(s) · {html.escape(format_duration(total_seconds))} no total.</p>
 <div class="grid">{cards}</div></html>"""
     (dst / "videos.html").write_text(page, encoding="utf-8")
     print(f"{repo_name}: {len(items)} vídeo(s) publicados em {dst}")
