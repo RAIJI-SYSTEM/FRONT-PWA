@@ -38,7 +38,7 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: 0,
-  reporter: [["list"], ["html", { open: "never" }]],
+  reporter: [["list"], ["html", { open: "never" }], ["./reporters/video-manifest.ts"]],
   use: {
     launchOptions: { slowMo: SLOWMO },
   },

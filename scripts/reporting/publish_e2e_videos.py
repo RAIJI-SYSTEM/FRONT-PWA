@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Publica o relatório Playwright e os vídeos E2E em reports/testes/e2e."""
 import html
+import json
 import re
 import shutil
 import subprocess
@@ -167,10 +168,25 @@ def main(repo: Path) -> None:
     videos = sorted((repo / "e2e" / "test-results").glob("**/video.webm"))
     vdir = dst / "videos"
     vdir.mkdir(exist_ok=True)
+    # O reporter video-manifest.ts grava o título completo de cada teste; o nome
+    # da pasta em test-results é truncado e não serve para rotular com precisão.
+    titles: dict[str, str] = {}
+    manifest = repo / "e2e" / "video-manifest.json"
+    if manifest.exists():
+        try:
+            for entry in json.loads(manifest.read_text(encoding="utf-8")):
+                video = Path(entry["video"])
+                title = entry.get("title") or ""
+                # remove o prefixo "arquivo.spec.ts › " do título do Playwright
+                title = re.sub(r"^[^›]+\.spec\.ts\s*›\s*", "", title)
+                titles[video.parent.name] = title
+        except (OSError, ValueError, KeyError, TypeError):
+            titles = {}
+
     items = []
     total_seconds = 0.0
     for index, video in enumerate(videos, start=1):
-        label = FRIENDLY.get(repo_name, {}).get(index) or label_from_dir(video.parent.name)
+        label = titles.get(video.parent.name) or FRIENDLY.get(repo_name, {}).get(index) or label_from_dir(video.parent.name)
         filename = f"{index:02d}-{clean_name(video.parent.name)}.webm"
         shutil.copyfile(video, vdir / filename)
         duration = video_duration(video)

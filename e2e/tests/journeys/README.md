@@ -3,15 +3,16 @@
 Cada arquivo cobre uma conta real do sistema, do login no Keycloak até o chat,
 usando o front (`localhost:3000`), o BFF do Next e o Kong (`localhost:8000`).
 
-| Arquivo | Conta | O que cobre (ações reais) |
-|---|---|---|
-| `passageiro.spec.ts` | PASSENGER/PF | carona + chat; editar telefone, tema/notificações, busca por código; notificações, anúncio de recompensa e cancelamento de reserva |
-| `motorista.spec.ts` | DRIVER | onboarding CNH + veículo, carona/pedidos e chat; adicionar/editar veículo e chave Pix; encerrar reservas, iniciar e finalizar viagem |
-| `empresa.spec.ts` | COMPANY/PJ | cadastro por CNPJ, painel e chat; gerar código/convite e aceitar convite; editar dados da empresa |
-| `admin.spec.ts` | admin + chat-admin | Plataforma/repasses, controle de acesso e moderação; conversa no chat como admin e remoção de conversa |
+| Arquivo | Conta | Testes | Funcionalidades (uma por teste/vídeo) |
+|---|---|---:|---|
+| `passageiro.spec.ts` | PASSENGER/PF | 10 | busca entre cidades; histórico; chat; editar telefone; tema; preferências; busca por código; notificações; recompensa; cancelar reserva |
+| `motorista.spec.ts` | DRIVER | 7 | onboarding CNH/veículo; rotas; aceitar pedido; chat; adicionar/editar veículo; chave Pix; ciclo da viagem |
+| `empresa.spec.ts` | COMPANY/PJ | 6 | cadastro por CNPJ; chat; gerar código; convidar por e-mail; aceitar convite; editar dados |
+| `admin.spec.ts` | admin + chat-admin | 4 | repasses; controle de acesso; chat do admin; moderação/apagar conversa |
 
-> Não existe mais o teste `pages.spec.ts` que só carregava as 45 rotas. Todo
-> vídeo publicado agora vem de uma jornada com ações reais na interface.
+> **Um teste = uma funcionalidade.** Login real e setup via API são apenas
+> pré-requisitos. Não existe mais o teste `pages.spec.ts` que só carregava as
+> 45 rotas: todo vídeo publicado agora vem de uma ação real na interface.
 
 ## Como rodar
 
@@ -47,26 +48,23 @@ PLAYWRIGHT_SLOWMO=900 npx playwright test --project=journeys   # mais lento
 PLAYWRIGHT_SLOWMO=300 npx playwright test --project=journeys   # mais rápido
 ```
 
-Durações atuais dos vídeos (execução completa de 04/12):
+Durações atuais (execução completa de 04/12 — 29 vídeos, 13,1 min de teste):
 
-| Jornada | Vídeo |
-|---|---|
-| passageiro — carona e chat | ~49 s |
-| passageiro — perfil, configurações e código | ~49 s |
-| passageiro — notificações, recompensas e cancelamento | ~52 s |
-| motorista — cadastro, rota, aceite e chat | ~96 s |
-| motorista — veículo e chave Pix | ~64 s |
-| motorista — gerenciar viagem | ~56 s |
-| empresa — CNPJ, frete e chat | ~50 s |
-| empresa — equipe e convite | ~54 s |
-| empresa — dados cadastrais | ~41 s |
-| admin — painel, acesso e moderação | ~53 s |
-| admin — conversa e moderação do chat | ~44 s |
-| login e navegação (ui) | ~25 s |
+| Conta | Vídeos | Duração |
+|---|---:|---|
+| passageiro | 10 | 21–39 s |
+| motorista | 7 | 23–56 s |
+| empresa | 6 | 20–32 s |
+| admin | 4 | 22–33 s |
+| ui (login/sessão) | 2 | 14–15 s |
 
 As legendas de passo são criadas com `showCaption(page, "Passo N/M — ...")`;
 `settle`/`pause` dão o respiro para a tela aparecer no vídeo, mas sempre
 depois de uma asserção que confirma o estado real da tela.
+
+O reporter `e2e/reporters/video-manifest.ts` grava o título completo de cada
+teste em `e2e/video-manifest.json`; o relatório usa esse manifesto para nomear
+cada vídeo com a funcionalidade exata testada.
 
 ## Relatório com vídeos
 

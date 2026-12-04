@@ -1,4 +1,10 @@
-import { test, expect, type Response } from "@playwright/test";
+import {
+  test,
+  expect,
+  type APIRequestContext,
+  type Page,
+  type Response,
+} from "@playwright/test";
 import {
   auth,
   CHAT,
@@ -18,53 +24,112 @@ import {
   userNameOf,
   waitForChatByRide,
   waitForChatMessage,
+  type E2EUser,
+  type RideInfo,
 } from "../../helpers/accounts";
 
 /**
- * Jornada E2E do tipo de conta PASSAGEIRO: front -> BFF -> Kong -> chat.
+ * Jornada E2E da conta PASSAGEIRO, dividida em um vídeo por funcionalidade.
  *
- * SETUP VIA API (o que é montado fora da UI):
- * - duas contas únicas no Keycloak (motorista e passageira);
- * - veículo + carona publicada pelo motorista;
- * - pedido de vaga da passageira e aceite do motorista.
- * Essas chamadas usam os endpoints reais via Kong apenas para montar o cenário:
- * cadastrar veículo/carona, solicitar vaga e aceitar não são o foco desta jornada
- * e dependem de dados que só existem depois de várias telas. O grupo do chat nasce
- * de um evento RabbitMQ após o aceite, por isso esperamos a API do chat confirmar
- * que a conversa existe e que a passageira já é membro.
- *
- * INTERAÇÕES DE UI (o foco do teste):
- * - login real na tela do Keycloak;
- * - homepage, busca de viagens (aba "Entre cidades") e histórico em /corridas,
- *   onde a carona aceita aparece para a passageira;
- * - /mensagens: localizar o grupo da viagem pela origem/destino, abrir a conversa,
- *   enviar uma mensagem pelo composer e ler na tela a resposta do motorista.
- *
- * A busca por cidades usa autocomplete do Mapbox (serviço externo) e por isso não
- * é usada para localizar a carona: a prova de que ela está publicada/aceita é o
- * cartão em /corridas, alimentado pela API real do monólito.
+ * Login real no Keycloak e setup via API (contas, carona, reserva aceita, grupo
+ * do chat, notificação) são pré-requisitos — não contam como funcionalidade.
+ * Cada teste abaixo executa e verifica apenas a ação do seu título.
  */
-test.describe("Jornada PASSAGEIRO", () => {
-  test("login, carona aceita, busca e chat da viagem", async ({ page, request }) => {
-    test.setTimeout(150_000);
 
-    // ---------------------------------------------------------------- setup (API)
-    const driver = await createUser(request, "DRIVER");
+/** Login real pela tela do Keycloak, com legenda e respiro para o vídeo. */
+async function loginPassenger(page: Page, passenger: E2EUser): Promise<void> {
+  await page.goto("/login", { waitUntil: "domcontentloaded" });
+  await showCaption(page, "Passo — login real pela tela do Keycloak", 1400);
+  await loginViaKeycloak(page, passenger);
+  await showCaption(page, "Passo — sessão autenticada", 1000);
+  await pause(page, 600);
+}
+
+interface AcceptedRideSetup {
+  driver: E2EUser;
+  passenger: E2EUser;
+  ride: RideInfo;
+  bookingId: string;
+  passengerName: string;
+}
+
+/** Setup via API: motorista, passageira, carona publicada, pedido aceito. */
+async function setupAcceptedRide(
+  request: APIRequestContext,
+  options: { totalSeats?: number; pricePerPassenger?: string } = {},
+): Promise<AcceptedRideSetup> {
+  const driver = await createUser(request, "DRIVER");
+  const passenger = await createUser(request, "PASSENGER");
+  const { ride } = await createDriverRide(request, driver.token, {
+    totalSeats: options.totalSeats ?? 2,
+    pricePerPassenger: options.pricePerPassenger ?? "30.00",
+  });
+  const passengerName = userNameOf(passenger.token, "Paula Passageira");
+  const bookingId = await requestSeat(request, passenger.token, ride.id, passengerName);
+  await acceptSeat(request, driver.token, ride.id, bookingId);
+  return { driver, passenger, ride, bookingId, passengerName };
+}
+
+const isPreferencesPatch = (response: Response) =>
+  response.request().method() === "PATCH" && response.url().includes("/api/notifications/preferences");
+
+test.describe("Jornada PASSAGEIRO — funcionalidades", () => {
+  test("busca de viagens entre cidades", async ({ page, request }) => {
     const passenger = await createUser(request, "PASSENGER");
+    await loginPassenger(page, passenger);
 
-    const { ride } = await createDriverRide(request, driver.token, {
-      totalSeats: 2,
-      pricePerPassenger: "35.00",
-    });
+    // Homepage: atalho que abre a busca.
+    await showCaption(page, "Passo — homepage e atalho de busca", 1400);
+    await expect(page.getByText("Motoristas, códigos ou viagens")).toBeVisible();
+    await expect(page.getByText("Acontecendo agora")).toBeVisible();
+    await settle(page, 700);
 
-    const passengerName = userNameOf(passenger.token, "Paula Passageira");
-    const seatRequestId = await requestSeat(request, passenger.token, ride.id, passengerName);
-    await acceptSeat(request, driver.token, ride.id, seatRequestId);
+    await page.getByText("Motoristas, códigos ou viagens").click();
+    await expect(page).toHaveURL(/\/buscar/);
+    await expect(page.getByRole("heading", { name: "Buscar" })).toBeVisible();
 
+    // Funcionalidade: form de viagens entre cidades e sua validação.
+    await showCaption(page, "Passo — aba Entre cidades", 1400);
+    await page.getByRole("tab", { name: "Entre cidades" }).click();
+    await expect(page.getByRole("tab", { name: "Entre cidades" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByLabel("Saindo de (cidade)")).toBeVisible();
+    await expect(page.getByLabel("Indo para (cidade)")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Inverter cidades" })).toBeVisible();
+    await page.getByRole("radio", { name: "Amanhã" }).click();
+    await expect(page.getByRole("radio", { name: "Amanhã" })).toHaveAttribute("aria-checked", "true");
+    await showCaption(page, "Passo — validação do formulário sem cidades", 1400);
+    await pause(page, 600);
+    await page.getByRole("button", { name: "Buscar viagens" }).click();
+    await expect(page.getByText("Escolha as duas cidades.")).toBeVisible();
+    await showCaption(page, "Passo — formulário validado", 1400);
+    await settle(page, 600);
+    await pause(page, 700);
+  });
+
+  test("histórico exibe carona aceita", async ({ page, request }) => {
+    const { driver, passenger, ride } = await setupAcceptedRide(request);
+    const driverName = userNameOf(driver.token, "Marcos Motorista");
+    await loginPassenger(page, passenger);
+
+    // Funcionalidade: histórico mostra a reserva aceita, com origem/destino/status.
+    await showCaption(page, "Passo — abrindo o histórico de corridas", 1400);
+    await page.goto("/corridas", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { name: "Corridas" })).toBeVisible();
+    await expect(page.getByText(ride.destinationCity).first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(ride.originCity).first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(driverName).first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText("Agendada").first()).toBeVisible({ timeout: 20_000 });
+    await showCaption(page, "Passo — carona aceita exibida com motorista e status", 1500);
+    await settle(page, 700);
+    await showCaption(page, "Passo — histórico carregado com a reserva aceita", 1400);
+    await pause(page, 1000);
+  });
+
+  test("chat da viagem: envia e recebe mensagem", async ({ page, request }) => {
+    const { driver, passenger, ride, passengerName } = await setupAcceptedRide(request);
     const conversationId = await waitForChatByRide(request, driver.token, ride.id);
 
-    // O evento de aceite pode criar o grupo antes de atualizar os membros; garante
-    // que a passageira já enxerga a conversa na própria caixa de entrada da API.
+    // Garante que o grupo já aparece na caixa de entrada da passageira.
     await expect
       .poll(
         async () => {
@@ -79,51 +144,11 @@ test.describe("Jornada PASSAGEIRO", () => {
       )
       .toBe(true);
 
-    // ------------------------------------------------------------------- UI
-    // Cada fase do vídeo começa com uma legenda "Passo N/8" e só avança depois
-    // de esperar um conteúdo/estado real da tela (nunca um timeout solto).
-    await page.goto("/login", { waitUntil: "domcontentloaded" });
-    await showCaption(page, "Passo 1/8 — Login real pela tela do Keycloak", 1500);
-    await loginViaKeycloak(page, passenger);
+    await loginPassenger(page, passenger);
 
-    // Homepage autenticada, com o atalho de busca do passageiro.
-    await showCaption(page, "Passo 2/8 — Homepage da passageira", 1500);
-    await expect(page.getByText("Motoristas, códigos ou viagens")).toBeVisible();
-    await expect(page.getByText("Acontecendo agora")).toBeVisible();
-    await settle(page, 700);
-
-    // Busca de viagens: a partir da homepage, entra em /buscar e troca para a aba
-    // "Entre cidades". O formulário é validado; a busca em si é omitida porque o
-    // autocomplete de cidades depende do Mapbox externo.
-    await page.getByText("Motoristas, códigos ou viagens").click();
-    await expect(page).toHaveURL(/\/buscar/);
-    await expect(page.getByRole("heading", { name: "Buscar" })).toBeVisible();
-    await showCaption(page, "Passo 3/8 — Busca de viagens entre cidades", 1500);
-    await page.getByRole("tab", { name: "Entre cidades" }).click();
-    await expect(page.getByRole("tab", { name: "Entre cidades" })).toHaveAttribute("aria-selected", "true");
-    await expect(page.getByRole("button", { name: "Buscar viagens" })).toBeVisible();
-    await settle(page, 700);
-
-    // Volta para a homepage (a tela de busca é um fluxo sem o menu inferior) e
-    // navega pelo menu do passageiro até o histórico. Confirma que a carona aceita
-    // aparece para a passageira (origem/destino únicos criados no setup).
-    await page.getByRole("button", { name: "Voltar" }).click();
-    await expect(page).toHaveURL(/\/homepage/);
-    await expect(page.getByText("Acontecendo agora")).toBeVisible();
-    await page.getByRole("link", { name: "Corridas" }).click();
-    await expect(page).toHaveURL(/\/corridas/);
-    await expect(page.getByRole("heading", { name: "Corridas" })).toBeVisible();
-    await showCaption(page, "Passo 4/8 — Histórico com a carona aceita", 1500);
-    await expect(page.getByText(ride.destinationCity).first()).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText(ride.originCity).first()).toBeVisible({ timeout: 30_000 });
-    await settle(page, 700);
-
-    // Caixa de entrada: o grupo da viagem tem o nome "origem → destino · dd/MM".
-    await showCaption(page, "Passo 5/8 — Caixa de entrada da passageira", 1500);
+    await showCaption(page, "Passo — abrindo a caixa de entrada", 1400);
     await openConversationInUi(page, ride.destinationCity);
-
-    // Conversa aberta: espera o cabeçalho, o cartão de contexto e o histórico.
-    await showCaption(page, "Passo 6/8 — Conversa da viagem", 1500);
+    await showCaption(page, "Passo — conversa da viagem aberta", 1400);
     await expect(page.getByRole("heading", { name: new RegExp(ride.destinationCity) })).toBeVisible({
       timeout: 20_000,
     });
@@ -131,49 +156,31 @@ test.describe("Jornada PASSAGEIRO", () => {
     await expect(page.getByRole("log", { name: "Mensagens" })).toBeVisible({ timeout: 20_000 });
     await settle(page, 700);
 
-    // Envia pelo campo "Escreva uma mensagem" e confirma no servidor que chegou.
-    await showCaption(page, "Passo 7/8 — Enviando mensagem pela passageira", 1500);
+    // Envia pela UI e confirma a mensagem no servidor.
+    await showCaption(page, "Passo — enviando mensagem pela passageira", 1400);
     const passengerMessage = `Olá, motorista! Estou no ponto combinado. ${Date.now()}`;
     await sendMessageInChatUi(page, passengerMessage);
     await expect(page.getByText(passengerMessage).first()).toBeVisible({ timeout: 20_000 });
     await waitForChatMessage(request, driver.token, conversationId, passengerMessage);
-    await showCaption(page, "Passo 7/8 — Mensagem confirmada no servidor", 1500);
-    await pause(page, 800);
+    await showCaption(page, "Passo — mensagem confirmada no servidor", 1400);
+    await pause(page, 700);
 
-    // Resposta do motorista via API: a tela do chat consulta o servidor a cada 2,5 s.
-    await showCaption(page, "Passo 8/8 — Motorista respondendo...", 1500);
+    // Resposta do motorista via API: o chat da UI consulta o servidor periodicamente.
+    await showCaption(page, "Passo — motorista respondendo pela API", 1400);
     const driverReply = `Perfeito, ${passengerName.split(" ")[0]}! Chego em 5 minutos. ${Date.now()}`;
     await sendChatMessage(request, driver.token, conversationId, driverReply);
     await expect(page.getByText(driverReply).first()).toBeVisible({ timeout: 30_000 });
-    await showCaption(page, "Passo 8/8 — Resposta do motorista recebida", 1500);
-    await pause(page, 1200);
+    await showCaption(page, "Passo — resposta recebida na UI", 1400);
+    await pause(page, 1000);
   });
 
-  test("perfil, configurações e busca por código", async ({ page, request }) => {
-    test.setTimeout(180_000);
-
-    // Setup via API: contas únicas e uma carona publicada para a busca por código.
-    const driver = await createUser(request, "DRIVER");
+  test("perfil: editar telefone", async ({ page, request }) => {
     const passenger = await createUser(request, "PASSENGER");
-    const { ride } = await createDriverRide(request, driver.token, {
-      totalSeats: 3,
-      pricePerPassenger: "20.00",
-    });
-    const driverCode = await getDriverCode(request, driver.token);
-    const driverName = userNameOf(driver.token, "Marcos Motorista");
-    const formattedCode = `${driverCode.slice(0, 4)}-${driverCode.slice(4)}`;
-
-    // Telefone único e válido no formato (11) 9XXXX-XXXX.
     const phoneDigits = String(Date.now()).slice(-8);
     const phone = `(11) 9${phoneDigits.slice(0, 4)}-${phoneDigits.slice(4)}`;
+    await loginPassenger(page, passenger);
 
-    await page.goto("/login", { waitUntil: "domcontentloaded" });
-    await showCaption(page, "Passo — login da passageira", 1500);
-    await loginViaKeycloak(page, passenger);
-    await showCaption(page, "Passo — sessão autenticada", 1200);
-    await pause(page, 600);
-
-    // Perfil: edita o telefone, espera o Snackbar e recarrega para provar persistência.
+    // Funcionalidade: salvar telefone e provar que persistiu após recarregar.
     await showCaption(page, "Passo — abrindo o perfil", 1200);
     await page.goto("/perfil", { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: "Perfil" })).toBeVisible();
@@ -187,40 +194,63 @@ test.describe("Jornada PASSAGEIRO", () => {
     await page.getByRole("button", { name: "Salvar telefone" }).click();
     await expect(page.getByText("Telefone salvo.")).toBeVisible({ timeout: 20_000 });
     await showCaption(page, "Passo — telefone salvo; recarregando para confirmar", 1500);
-    await pause(page, 800);
+    await pause(page, 700);
     await page.reload({ waitUntil: "domcontentloaded" });
     await expect(page.getByLabel("Celular")).toHaveValue(phone, { timeout: 20_000 });
     await showCaption(page, "Passo — telefone persistiu após recarregar", 1500);
-    await settle(page, 800);
+    await settle(page, 700);
+  });
 
-    // Configurações: tema escuro e desliga promoções aguardando o PATCH real.
-    await showCaption(page, "Passo — tema e notificações", 1500);
+  test("configurações: tema escuro", async ({ page, request }) => {
+    const passenger = await createUser(request, "PASSENGER");
+    await loginPassenger(page, passenger);
+
+    // Funcionalidade: escolher o tema escuro e ver a seleção persistida.
+    await showCaption(page, "Passo — abrindo as configurações", 1200);
     await page.goto("/configuracoes", { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: "Configurações" })).toBeVisible();
     const darkTheme = page.getByRole("radio", { name: /^Escuro/ });
     await expect(darkTheme).toBeVisible({ timeout: 20_000 });
+    await settle(page, 600);
+    await showCaption(page, "Passo — selecionando o tema escuro", 1500);
     await darkTheme.click();
     await expect(darkTheme).toHaveAttribute("aria-checked", "true");
     await showCaption(page, "Passo — tema escuro aplicado", 1400);
     await pause(page, 700);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("radio", { name: /^Escuro/ })).toHaveAttribute("aria-checked", "true", {
+      timeout: 20_000,
+    });
+    await showCaption(page, "Passo — tema escuro persistiu após recarregar", 1400);
+    await settle(page, 700);
+  });
 
-    const preferencesPatch = (response: Response) =>
-      response.request().method() === "PATCH" && response.url().includes("/api/notifications/preferences");
+  test("configurações: preferência de notificações", async ({ page, request }) => {
+    const passenger = await createUser(request, "PASSENGER");
+    await loginPassenger(page, passenger);
+
+    // Funcionalidade: desligar promoções aguardando o PATCH real e recarregar.
+    await showCaption(page, "Passo — abrindo as configurações de notificações", 1400);
+    await page.goto("/configuracoes", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { name: "Configurações" })).toBeVisible();
     const promoSwitch = page.getByRole("switch", { name: "Notificações de promoções" });
     await expect(promoSwitch).toBeVisible({ timeout: 20_000 });
     await settle(page, 600);
-    // Se uma execução anterior deixou a preferência desligada, normaliza antes de desligar de novo.
+
+    // Se uma execução anterior deixou a preferência desligada, normaliza antes.
     if (!(await promoSwitch.isChecked())) {
-      const onResponse = page.waitForResponse(preferencesPatch);
+      const onResponse = page.waitForResponse(isPreferencesPatch);
       await promoSwitch.click();
       await onResponse;
       await expect(promoSwitch).toBeChecked();
     }
-    const offResponse = page.waitForResponse(preferencesPatch);
+
+    await showCaption(page, "Passo — desligando as notificações de promoções", 1400);
+    const offResponse = page.waitForResponse(isPreferencesPatch);
     await promoSwitch.click();
     await offResponse;
     await expect(promoSwitch).not.toBeChecked();
-    await showCaption(page, "Passo — promoções desligadas; recarregando", 1400);
+    await showCaption(page, "Passo — preferência salva pelo PATCH", 1400);
     await pause(page, 700);
     await page.reload({ waitUntil: "domcontentloaded" });
     await expect(page.getByRole("switch", { name: "Notificações de promoções" })).not.toBeChecked({
@@ -228,39 +258,39 @@ test.describe("Jornada PASSAGEIRO", () => {
     });
     await showCaption(page, "Passo — preferência persistiu desligada", 1400);
     await settle(page, 700);
+  });
 
-    // Busca por código: acha o motorista e a carona publicada pelo código real.
-    await showCaption(page, "Passo — busca por código do motorista", 1500);
+  test("busca por código do motorista", async ({ page, request }) => {
+    const driver = await createUser(request, "DRIVER");
+    const passenger = await createUser(request, "PASSENGER");
+    const { ride } = await createDriverRide(request, driver.token);
+    const driverCode = await getDriverCode(request, driver.token);
+    const driverName = userNameOf(driver.token, "Marcos Motorista");
+    const formattedCode = `${driverCode.slice(0, 4)}-${driverCode.slice(4)}`;
+    await loginPassenger(page, passenger);
+
+    // Funcionalidade: localizar o motorista e a carona pelo código.
+    await showCaption(page, "Passo — abrindo a busca por código", 1400);
     await page.goto("/buscar", { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: "Buscar" })).toBeVisible();
     await page.getByRole("tab", { name: "Código" }).click();
     await expect(page.getByRole("tab", { name: "Código" })).toHaveAttribute("aria-selected", "true");
     const codeInput = page.getByLabel("Código do motorista");
     await expect(codeInput).toBeVisible({ timeout: 20_000 });
+    await showCaption(page, "Passo — digitando o código do motorista", 1400);
     await codeInput.fill(formattedCode);
     await expect(page.getByText(driverName).first()).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText(ride.originCity).first()).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText(formattedCode).first()).toBeVisible({ timeout: 20_000 });
-    await showCaption(page, "Passo — motorista e carona encontrados pelo código", 1600);
+    await showCaption(page, "Passo — motorista, código e carona encontrados", 1500);
     await settle(page, 700);
-    await pause(page, 900);
+    await pause(page, 800);
   });
 
-  test("notificações, recompensas e cancelamento de reserva", async ({ page, request }) => {
-    test.setTimeout(180_000);
+  test("notificações: marcar como lidas e apagar", async ({ page, request }) => {
+    const { passenger, ride } = await setupAcceptedRide(request);
 
-    // Setup via API: carona futura, pedido aceito e notificação gerada.
-    const driver = await createUser(request, "DRIVER");
-    const passenger = await createUser(request, "PASSENGER");
-    const { ride } = await createDriverRide(request, driver.token, {
-      totalSeats: 2,
-      pricePerPassenger: "30.00",
-    });
-    const passengerName = userNameOf(passenger.token, "Paula Passageira");
-    const bookingId = await requestSeat(request, passenger.token, ride.id, passengerName);
-    await acceptSeat(request, driver.token, ride.id, bookingId);
-
-    // O aviso de aceite nasce de evento; confirma na API antes de abrir a tela.
+    // O aceite gera o aviso via evento; confirma na API antes de abrir a tela.
     await expect
       .poll(
         async () => {
@@ -275,19 +305,14 @@ test.describe("Jornada PASSAGEIRO", () => {
       )
       .toBe(true);
 
-    await page.goto("/login", { waitUntil: "domcontentloaded" });
-    await showCaption(page, "Passo — login da passageira", 1500);
-    await loginViaKeycloak(page, passenger);
-    await showCaption(page, "Passo — sessão autenticada", 1200);
-    await pause(page, 600);
+    await loginPassenger(page, passenger);
 
-    // Notificações: lê o aceite, marca tudo como lido e apaga a primeira.
-    await showCaption(page, "Passo — notificações: aceite da carona", 1500);
+    // Funcionalidade: ler o aceite, marcar tudo como lido e apagar uma notificação.
+    await showCaption(page, "Passo — abrindo as notificações", 1400);
     await page.goto("/notificacoes", { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: "Notificações" })).toBeVisible();
     await expect(page.getByText("Vaga confirmada").first()).toBeVisible({ timeout: 30_000 });
-    await showCaption(page, "Passo — aceite da carona recebido nas notificações", 1500);
-    await pause(page, 700);
+    await showCaption(page, "Passo — aceite da carona recebido; marcando como lidas", 1400);
     await page.getByRole("button", { name: "Marcar todas como lidas" }).click();
     await expect(page.getByText("Tudo em dia")).toBeVisible({ timeout: 20_000 });
     await showCaption(page, "Passo — todas as notificações marcadas como lidas", 1400);
@@ -297,7 +322,7 @@ test.describe("Jornada PASSAGEIRO", () => {
     await expect(deleteButtons.first()).toBeVisible({ timeout: 20_000 });
     const beforeDelete = await deleteButtons.count();
     const deletedLabel = await deleteButtons.first().getAttribute("aria-label");
-    await showCaption(page, "Passo — apagando uma notificação", 1200);
+    await showCaption(page, "Passo — apagando a primeira notificação", 1400);
     await deleteButtons.first().click();
     if (deletedLabel) {
       await expect(page.getByRole("button", { name: deletedLabel, exact: true })).toHaveCount(0);
@@ -305,14 +330,20 @@ test.describe("Jornada PASSAGEIRO", () => {
     await expect(deleteButtons).toHaveCount(beforeDelete - 1);
     await showCaption(page, "Passo — notificação removida da lista", 1400);
     await pause(page, 800);
+  });
 
-    // Recompensas: assiste ao anúncio curto, espera liberar e confirma o progresso.
-    await showCaption(page, "Passo — recompensas: anúncio curto", 1500);
+  test("recompensas: assistir anúncio curto", async ({ page, request }) => {
+    const passenger = await createUser(request, "PASSENGER");
+    await loginPassenger(page, passenger);
+
+    // Funcionalidade: assistir ao anúncio curto até liberar e creditar o progresso.
+    await showCaption(page, "Passo — abrindo as recompensas", 1400);
     await page.goto("/recompensas", { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: "Recompensas" })).toBeVisible();
     const progress = page.getByRole("progressbar", { name: "Progresso da missão" });
     await expect(progress).toBeVisible({ timeout: 20_000 });
-    await showCaption(page, "Passo — missão aberta; assistindo ao anúncio curto", 1400);
+    await expect(progress).toHaveAttribute("aria-valuenow", "0");
+    await showCaption(page, "Passo — missão em 0 de 3; assistindo ao anúncio curto", 1400);
     await pause(page, 700);
     await page.getByRole("button", { name: "Anúncio curto (+1)" }).click();
     await expect(page.getByText("Anúncio de teste")).toBeVisible({ timeout: 20_000 });
@@ -322,19 +353,22 @@ test.describe("Jornada PASSAGEIRO", () => {
     await rewardButton.click();
     await expect(progress).toHaveAttribute("aria-valuenow", "1", { timeout: 20_000 });
     await showCaption(page, "Passo — recompensa creditada na missão", 1500);
-    await pause(page, 900);
+    await pause(page, 1000);
+  });
 
-    // Corridas: abre a reserva, cancela aceitando o confirm e valida no servidor.
-    await showCaption(page, "Passo — cancelando a reserva", 1500);
+  test("reserva: cancelar", async ({ page, request }) => {
+    const { passenger, ride, bookingId } = await setupAcceptedRide(request);
+    await loginPassenger(page, passenger);
+
+    // Funcionalidade: abrir a reserva, cancelar com confirmação e validar na API.
+    await showCaption(page, "Passo — abrindo o histórico para cancelar", 1400);
     await page.goto("/corridas", { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: "Corridas" })).toBeVisible();
     await expect(page.getByText(ride.destinationCity).first()).toBeVisible({ timeout: 30_000 });
-    await showCaption(page, "Passo — abrindo a reserva confirmada", 1500);
-    await pause(page, 700);
 
-    const verReserva = page.getByRole("link", { name: /Ver reserva/i });
-    if ((await verReserva.count()) > 0) {
-      await verReserva.first().click();
+    const detailLink = page.getByRole("link", { name: /Detalhes e bagagem|Ver reserva/i });
+    if ((await detailLink.count()) > 0) {
+      await detailLink.first().click();
     } else {
       await page.goto(`/viagem/reserva?id=${encodeURIComponent(bookingId)}`, { waitUntil: "domcontentloaded" });
     }
@@ -343,6 +377,7 @@ test.describe("Jornada PASSAGEIRO", () => {
     await expect(cancelButton).toBeEnabled({ timeout: 20_000 });
     await showCaption(page, "Passo — reserva aberta; cancelando", 1500);
     await settle(page, 700);
+
     page.once("dialog", async (dialog) => {
       await dialog.accept();
     });
@@ -365,6 +400,6 @@ test.describe("Jornada PASSAGEIRO", () => {
       )
       .toBe("CANCELLED");
     await showCaption(page, "Passo — reserva cancelada e confirmada na API", 1600);
-    await pause(page, 1500);
+    await pause(page, 1300);
   });
 });

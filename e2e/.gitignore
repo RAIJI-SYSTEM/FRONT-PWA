@@ -6,3 +6,4 @@ report/
 .playwright/
 
 .auth/
+video-manifest.json

@@ -3,27 +3,29 @@ import { loginViaKeycloak, pause, settle, showCaption } from "../helpers/account
 
 /**
  * E2E de navegador do FRONT-PWA com login real no Keycloak.
- * Depois do login, valida o início, o histórico e a caixa de mensagens.
+ *
+ * Cada teste cobre UMA funcionalidade: entrar na conta ou manter a sessão
+ * depois de recarregar. As demais funcionalidades ficam nas jornadas por conta.
  */
-test.describe("FRONT-PWA — navegador", () => {
-  test("login no Keycloak, início e navegação autenticada", async ({ page }) => {
+test.describe("FRONT-PWA — sessão", () => {
+  test("login real no Keycloak", async ({ page }) => {
     await loginViaKeycloak(page, { email: "teste", password: "teste123" });
 
     await expect(page.getByText("Motoristas, códigos ou viagens")).toBeVisible();
     await expect(page.getByText("Acontecendo agora")).toBeVisible();
-    await showCaption(page, "Homepage autenticada — procurando corrida ou encomenda");
+    await showCaption(page, "Passo 1/2 — login concluído na homepage");
     await pause(page, 900);
-
-    // A sessão persiste no reload (localStorage/OIDC)
-    await page.reload();
-    await expect(page.getByText("Motoristas, códigos ou viagens")).toBeVisible();
     await settle(page, 700);
+  });
 
-    for (const [index, path] of ["/corridas", "/mural", "/mensagens"].entries()) {
-      await showCaption(page, `Navegando para ${path} (${index + 1}/3)`);
-      await page.goto(path);
-      await expect(page, `página ${path} deveria continuar autenticada`).not.toHaveURL(/\/login/);
-      await settle(page, 800);
-    }
+  test("sessão persiste após recarregar a página", async ({ page }) => {
+    await loginViaKeycloak(page, { email: "teste", password: "teste123" });
+    await showCaption(page, "Passo 1/2 — autenticado; recarregando a página");
+    await pause(page, 700);
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByText("Motoristas, códigos ou viagens")).toBeVisible({ timeout: 20_000 });
+    await showCaption(page, "Passo 2/2 — sessão continuou autenticada após o reload");
+    await pause(page, 900);
   });
 });
