@@ -3,6 +3,8 @@ import {
   test,
   expect,
   type APIRequestContext,
+  type Browser,
+  type BrowserContext,
   type Frame,
   type Page,
   type Response,
@@ -10,9 +12,11 @@ import {
 import {
   auth,
   CHAT,
+  FRONT,
   acceptSeat,
   createDriverRide,
   createUser,
+  createVehicle,
   getDriverCode,
   KONG,
   loginViaKeycloak,
@@ -101,6 +105,44 @@ async function findStripeCardFrame(page: Page): Promise<Frame> {
     .toBe(true);
   if (!found) throw new Error("Frame do cartão do Stripe não encontrado");
   return found;
+}
+
+/** Escolhe uma cidade no PlaceAutocomplete (Mapbox) e confirma a seleção. */
+async function pickCity(page: Page, label: string, city: string): Promise<void> {
+  const input = page.getByLabel(label);
+  await input.fill(city);
+  const option = page.getByRole("option", { name: new RegExp(`^${city}`) }).first();
+  await expect(option).toBeVisible({ timeout: 30_000 });
+  await option.click();
+  await expect(input).toHaveValue(city);
+}
+
+/** Valor para input datetime-local, no fuso do navegador. */
+function futureDatetimeLocal(minutesFromNow: number): string {
+  const date = new Date(Date.now() + minutesFromNow * 60_000);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/**
+ * Segundo contexto do motorista, com geolocalização perto de Santos.
+ * O motorista já tem veículo criado via API; aqui ele só faz login e abre o mural.
+ */
+async function openDriverBoard(browser: Browser, driver: E2EUser): Promise<{ context: BrowserContext; page: Page }> {
+  const context = await browser.newContext({
+    baseURL: FRONT,
+    viewport: { width: 1280, height: 720 },
+    geolocation: { latitude: -23.96, longitude: -46.33 },
+    permissions: ["geolocation"],
+  });
+  const page = await context.newPage();
+  await page.goto("/login", { waitUntil: "domcontentloaded" });
+  await showCaption(page, "Motorista: login real pela tela do Keycloak", 1200);
+  await loginViaKeycloak(page, driver);
+  await page.goto("/motorista/pedidos?aba=regiao", { waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("heading", { name: "Pedidos" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("tab", { name: "Na região" })).toHaveAttribute("aria-selected", "true");
+  return { context, page };
 }
 
 /** Espera o aviso de aceite gerado pelo evento da reserva. */
@@ -798,5 +840,218 @@ test.describe("Jornada PASSAGEIRO — funcionalidades", () => {
     await showCaption(page, "Passo — sessão encerrada; de volta ao login", 1500);
     await settle(page, 600);
     await pause(page, 800);
+  });
+
+  test("mural: carona agendada, oferta do motorista e aceite", async ({ page, request, browser }) => {
+    const passenger = await createUser(request, "PASSENGER");
+    const driver = await createUser(request, "DRIVER");
+    await createVehicle(request, driver.token);
+    // Data única e futura: >1h (regra do mural) e longe o bastante para não colidir com resíduos.
+    const scheduledAt = futureDatetimeLocal(7 * 24 * 60 + 90 + Math.floor(Math.random() * 120));
+    const timeLabel = scheduledAt.slice(11, 16);
+
+    await loginPassenger(page, passenger);
+
+    // Funcionalidade: publicar a carona agendada no mural pelo RoutePicker.
+    await showCaption(page, "Passo — escolhendo origem e destino da carona agendada", 1400);
+    await page.goto("/viagem/nova?quando=agendar", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { name: "Nova viagem" })).toBeVisible();
+    await pickCity(page, "Saindo de", "Santos");
+    await page.getByRole("button", { name: "Confirmar ponto de partida" }).click();
+    await pickCity(page, "Indo para", "Guarujá");
+    await page.getByRole("button", { name: "Confirmar destino" }).click();
+    await expect(page.getByRole("button", { name: "Procurar ou publicar no mural" })).toBeVisible();
+
+    await showCaption(page, "Passo — informando o horário e publicando no mural", 1400);
+    await page.getByLabel("Data e horário da carona").fill(scheduledAt);
+    await pause(page, 600);
+    await page.getByRole("button", { name: "Procurar ou publicar no mural" }).click();
+    await page.waitForURL(/\/mural\?id=/, { timeout: 60_000 });
+    const boardId = new URL(page.url()).searchParams.get("id");
+    expect(boardId, "id do pedido no mural").toBeTruthy();
+    await expect(page.getByText("Publicado no mural da região")).toBeVisible({ timeout: 30_000 });
+    await settle(page, 700);
+
+    // Motorista em outro contexto, com geolocalização perto de Santos.
+    const { context: driverContext, page: driverPage } = await openDriverBoard(browser, driver);
+    await showCaption(driverPage, "Motorista: localizando o pedido Santos → Guarujá", 1400);
+    const requestCard = driverPage
+      .getByRole("article")
+      .filter({ hasText: "Santos" })
+      .filter({ hasText: "Guarujá" })
+      .filter({ hasText: `às ${timeLabel}` })
+      .first();
+    await expect(requestCard).toBeVisible({ timeout: 45_000 });
+    await pause(driverPage, 700);
+    await requestCard.getByRole("button", { name: "Oferecer valor" }).click();
+    await expect(driverPage.getByText("Sua oferta", { exact: true })).toBeVisible({ timeout: 20_000 });
+    await showCaption(driverPage, "Motorista: informando valor e veículo da viagem nova", 1400);
+    await driverPage.getByLabel("Valor").fill("50,00");
+    const vehicle = driverPage.getByLabel("Veículo");
+    await expect(vehicle).toBeVisible({ timeout: 20_000 });
+    await vehicle.click();
+    await driverPage.getByRole("option", { name: /Fiat Argo/ }).first().click();
+    await pause(driverPage, 600);
+    await driverPage.getByRole("button", { name: "Enviar oferta" }).click();
+    await expect(driverPage.getByText(/Oferta enviada/)).toBeVisible({ timeout: 30_000 });
+    await driverContext.close();
+
+    // Passageira recebe a oferta, escolhe e confirma a vaga.
+    await showCaption(page, "Passageira: recarregando o mural para ver a oferta", 1400);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByText("Ofertas dos motoristas")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText("R$ 50,00").first()).toBeVisible({ timeout: 20_000 });
+    await showCaption(page, "Passageira: escolhendo a oferta do motorista", 1400);
+    await page.getByRole("button", { name: "Escolher esta oferta" }).click();
+    await expect(page.getByText("Combinado! Sua vaga está confirmada.")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("link", { name: "Ver reserva e pagar" })).toBeVisible({ timeout: 20_000 });
+    await showCaption(page, "Passageira: vaga confirmada; validando a reserva na API", 1500);
+
+    let acceptedBoard: { bookingId?: string } | undefined;
+    await expect
+      .poll(
+        async () => {
+          const response = await request.get(`${KONG}/api/board/${boardId}`, { headers: auth(passenger.token) });
+          if (response.status() !== 200) return `HTTP ${response.status()}`;
+          acceptedBoard = (await response.json()) as { bookingId?: string; status: string };
+          return acceptedBoard.status;
+        },
+        { timeout: 30_000, intervals: [500, 1000, 2000] },
+      )
+      .toBe("ACCEPTED");
+    expect(acceptedBoard?.bookingId, "booking criado pelo aceite do mural").toBeTruthy();
+    await expect
+      .poll(
+        async () => {
+          const response = await request.get(`${KONG}/api/rides/bookings/mine`, {
+            headers: auth(passenger.token),
+          });
+          if (response.status() !== 200) return `HTTP ${response.status()}`;
+          const bookings = (await response.json()) as Array<{ booking: { id: string; status: string } }>;
+          return bookings.find((item) => item.booking.id === acceptedBoard?.bookingId)?.booking.status ?? "missing";
+        },
+        { timeout: 30_000, intervals: [500, 1000, 2000] },
+      )
+      .toBe("CONFIRMED");
+    await settle(page, 700);
+    await pause(page, 1000);
+  });
+
+  test("encomenda: publicar no mural e aceitar oferta", async ({ page, request, browser }) => {
+    const passenger = await createUser(request, "PASSENGER");
+    const driver = await createUser(request, "DRIVER");
+    await createVehicle(request, driver.token);
+    const scheduledAt = futureDatetimeLocal(7 * 24 * 60 + 120 + Math.floor(Math.random() * 120));
+    const description = `Documentos E2E ${Date.now()}`;
+
+    await loginPassenger(page, passenger);
+
+    // Funcionalidade: escolher rota da encomenda no RoutePicker.
+    await showCaption(page, "Passo — escolhendo coleta e entrega da encomenda", 1400);
+    await page.goto("/encomenda/nova", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { name: "Enviar encomenda" })).toBeVisible();
+    await pickCity(page, "Coletar em", "Santos");
+    await page.getByRole("button", { name: "Confirmar local de coleta" }).click();
+    await pickCity(page, "Entregar em", "Guarujá");
+    await page.getByRole("button", { name: "Confirmar local de entrega" }).click();
+    await page.getByRole("button", { name: "Continuar" }).click();
+    await page.waitForURL(/\/encomenda\/produto\?id=/, { timeout: 30_000 });
+
+    // Dados do pacote.
+    await showCaption(page, "Passo — informando tamanho, descrição e peso do pacote", 1400);
+    await expect(page.getByRole("heading", { name: "O que você vai enviar?" })).toBeVisible({ timeout: 20_000 });
+    await page.getByRole("radio", { name: /^Médio/ }).click();
+    await page.getByLabel("Descrição do conteúdo").fill(description);
+    await page.getByLabel("Peso aproximado").fill("3");
+    await page.getByRole("button", { name: "Continuar" }).click();
+    await expect(page.getByRole("heading", { name: "Quem vai receber?" })).toBeVisible({ timeout: 20_000 });
+
+    // Destinatário e contato.
+    await showCaption(page, "Passo — informando o destinatário da encomenda", 1400);
+    await page.getByLabel("Nome do destinatário").fill("Joana Destinatária");
+    await page.getByLabel("Telefone do destinatário").fill("(11) 98888-7777");
+    await page.getByRole("button", { name: "Continuar" }).click();
+    await expect(page.getByRole("heading", { name: "Quando devemos coletar?" })).toBeVisible({ timeout: 20_000 });
+
+    // Coleta futura: sem carona no caminho, publica no mural.
+    await showCaption(page, "Passo — agendando a coleta e publicando no mural", 1400);
+    await page.getByRole("button", { name: "Agendar" }).click();
+    await page.getByLabel("Data e horário da coleta").fill(scheduledAt);
+    await page.getByRole("button", { name: "Continuar" }).click();
+    await expect(page.getByRole("heading", { name: "Confira antes de enviar" })).toBeVisible({ timeout: 20_000 });
+    await page.getByRole("button", { name: "Procurar ou publicar" }).click();
+    await page.waitForURL(/\/mural\?id=/, { timeout: 60_000 });
+    const boardId = new URL(page.url()).searchParams.get("id");
+    expect(boardId, "id da encomenda no mural").toBeTruthy();
+    await expect(page.getByText("Publicado no mural da região")).toBeVisible({ timeout: 30_000 });
+    await settle(page, 700);
+
+    // Motorista em outro contexto, com geolocalização perto de Santos.
+    const { context: driverContext, page: driverPage } = await openDriverBoard(browser, driver);
+    await showCaption(driverPage, "Motorista: localizando a encomenda Santos → Guarujá", 1400);
+    const requestCard = driverPage
+      .getByRole("article")
+      .filter({ hasText: "Santos" })
+      .filter({ hasText: "Guarujá" })
+      .filter({ hasText: description })
+      .first();
+    await expect(requestCard).toBeVisible({ timeout: 45_000 });
+    await pause(driverPage, 700);
+    await requestCard.getByRole("button", { name: "Oferecer valor" }).click();
+    await expect(driverPage.getByText("Sua oferta", { exact: true })).toBeVisible({ timeout: 20_000 });
+    await showCaption(driverPage, "Motorista: informando valor e veículo para a encomenda", 1400);
+    await driverPage.getByLabel("Valor").fill("45,00");
+    const vehicle = driverPage.getByLabel("Veículo");
+    await expect(vehicle).toBeVisible({ timeout: 20_000 });
+    await vehicle.click();
+    await driverPage.getByRole("option", { name: /Fiat Argo/ }).first().click();
+    await pause(driverPage, 600);
+    await driverPage.getByRole("button", { name: "Enviar oferta" }).click();
+    await expect(driverPage.getByText(/Oferta enviada/)).toBeVisible({ timeout: 30_000 });
+    await driverContext.close();
+
+    // Passageira aceita a oferta e recebe o código de coleta.
+    await showCaption(page, "Passageira: recarregando o mural para ver a oferta", 1400);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByText("Ofertas dos motoristas")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText("R$ 45,00").first()).toBeVisible({ timeout: 20_000 });
+    await showCaption(page, "Passageira: escolhendo a oferta da encomenda", 1400);
+    await page.getByRole("button", { name: "Escolher esta oferta" }).click();
+    await expect(page.getByText("Combinado! Sua encomenda está confirmada.")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText("Código de coleta (mostre ao motorista)")).toBeVisible({ timeout: 30_000 });
+    await showCaption(page, "Passageira: encomenda confirmada; validando o código na API", 1500);
+
+    let acceptedBoard: { deliveryId?: string } | undefined;
+    await expect
+      .poll(
+        async () => {
+          const response = await request.get(`${KONG}/api/board/${boardId}`, { headers: auth(passenger.token) });
+          if (response.status() !== 200) return `HTTP ${response.status()}`;
+          acceptedBoard = (await response.json()) as { deliveryId?: string; status: string };
+          return acceptedBoard.status;
+        },
+        { timeout: 30_000, intervals: [500, 1000, 2000] },
+      )
+      .toBe("ACCEPTED");
+    expect(acceptedBoard?.deliveryId, "encomenda criada pelo aceite do mural").toBeTruthy();
+
+    let pickupCode = "";
+    await expect
+      .poll(
+        async () => {
+          const response = await request.get(`${KONG}/api/deliveries/mine`, { headers: auth(passenger.token) });
+          if (response.status() !== 200) return `HTTP ${response.status()}`;
+          const deliveries = (await response.json()) as Array<{ id: string; status: string; pickupCode: string | null }>;
+          const delivery = deliveries.find((item) => item.id === acceptedBoard?.deliveryId);
+          pickupCode = delivery?.pickupCode ?? "";
+          return delivery?.status ?? "missing";
+        },
+        { timeout: 30_000, intervals: [500, 1000, 2000] },
+      )
+      .toBe("CONFIRMED");
+    expect(pickupCode).toBeTruthy();
+    await expect(page.getByText(pickupCode).first()).toBeVisible({ timeout: 20_000 });
+    await settle(page, 700);
+    await pause(page, 1000);
   });
 });

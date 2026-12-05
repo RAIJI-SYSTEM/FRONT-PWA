@@ -5,7 +5,7 @@ usando o front (`localhost:3000`), o BFF do Next e o Kong (`localhost:8000`).
 
 | Arquivo | Conta | Testes | Funcionalidades (uma por teste/vídeo) |
 |---|---|---:|---|
-| `passageiro.spec.ts` | PASSENGER/PF | 17 | busca entre cidades/código, histórico, pedido de vaga pela UI, pagamento Stripe, chat texto/anexo, perfil, tema, preferências, notificações/filtros, recompensas curta/completa, cancelar reserva, cadastro e logout |
+| `passageiro.spec.ts` | PASSENGER/PF | 19 | busca entre cidades/código, histórico, pedido de vaga pela UI, pagamento Stripe, chat texto/anexo, perfil, tema, preferências, notificações/filtros, recompensas curta/completa, cancelar reserva, cadastro/logout, mural de carona agendada e encomenda publicada no mural |
 | `motorista.spec.ts` | DRIVER | 14 | onboarding e reenvio de CNH, publicar rota pela UI, rotas, aceitar/aceitar todos, chat, frete direto, veículo/remover, chave Pix, código, notificações, ciclo da viagem |
 | `empresa.spec.ts` | COMPANY/PJ | 11 | cadastro por CNPJ, chat, frete público, código/convite/aceite/recusa, remover membro, transferir dono, editar dados, excluir empresa |
 | `admin.spec.ts` | admin + chat-admin | 5 | repasses (acesso e registrar Pix), controle de acesso, chat e moderação/apagar conversa |
@@ -48,11 +48,11 @@ PLAYWRIGHT_SLOWMO=900 npx playwright test --project=journeys   # mais lento
 PLAYWRIGHT_SLOWMO=300 npx playwright test --project=journeys   # mais rápido
 ```
 
-Durações atuais (execução completa de 04/12 — 49 vídeos, 22,7 min de teste):
+Durações atuais (execução completa de 05/12 — 51 vídeos, 24,9 min de teste):
 
 | Conta | Vídeos | Duração |
 |---|---:|---|
-| passageiro | 17 | 22–43 s |
+| passageiro | 19 | 21–71 s |
 | motorista | 14 | 22–58 s |
 | empresa | 11 | 20–36 s |
 | admin | 5 | 23–35 s |
@@ -81,6 +81,7 @@ python3 scripts/reporting/publish_e2e_videos.py .
 - `RAIJI_COMPANY_TEST_CNPJS=true` para aceitar os CNPJs fantasia no cadastro de empresa.
 - `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`/`STRIPE_API_KEY` de **teste** para o checkout de cartão.
 - S3/RustFS configurado para o teste de anexo de imagem no chat.
+- Mapbox configurado (`NEXT_PUBLIC_MAPBOX_TOKEN`) e permissão de geolocalização no browser para o mural.
 - Para o repasse admin, o teste usa o Postgres local (`docker exec raiji-postgres psql`)
   para marcar uma reserva como paga e a viagem como concluída antes de abrir a tela.
 - Usuários são criados no Keycloak pela Admin API (`admin/admin` em `localhost:8180`) a cada execução;
