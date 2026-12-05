@@ -1,7 +1,9 @@
+import { fileURLToPath } from "node:url";
 import {
   test,
   expect,
   type APIRequestContext,
+  type Frame,
   type Page,
   type Response,
 } from "@playwright/test";
@@ -72,6 +74,51 @@ async function setupAcceptedRide(
 
 const isPreferencesPatch = (response: Response) =>
   response.request().method() === "PATCH" && response.url().includes("/api/notifications/preferences");
+
+const PHOTO_FIXTURE = fileURLToPath(new URL("../../fixtures/e2e-photo.png", import.meta.url));
+
+/** Localiza o frame do PaymentElement do Stripe que realmente contém os campos do cartão. */
+async function findStripeCardFrame(page: Page): Promise<Frame> {
+  let found: Frame | undefined;
+  await expect
+    .poll(
+      async () => {
+        for (const frame of page.frames()) {
+          if (!frame.url().includes("js.stripe.com")) continue;
+          const count = await frame
+            .locator('input[autocomplete="cc-number"], input[name="number"]')
+            .count()
+            .catch(() => 0);
+          if (count > 0) {
+            found = frame;
+            return true;
+          }
+        }
+        return false;
+      },
+      { timeout: 60_000, intervals: [500, 1000, 2000] },
+    )
+    .toBe(true);
+  if (!found) throw new Error("Frame do cartão do Stripe não encontrado");
+  return found;
+}
+
+/** Espera o aviso de aceite gerado pelo evento da reserva. */
+async function waitForAcceptedNotification(request: APIRequestContext, passengerToken: string): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const response = await request.get(`${KONG}/api/notifications?audience=PASSENGER`, {
+          headers: auth(passengerToken),
+        });
+        if (response.status() !== 200) return false;
+        const notifications = (await response.json()) as Array<{ kind?: string }>;
+        return notifications.some((notification) => notification.kind === "RIDE_REQUEST_ACCEPTED");
+      },
+      { timeout: 30_000, intervals: [500, 1000, 2000, 3000] },
+    )
+    .toBe(true);
+}
 
 test.describe("Jornada PASSAGEIRO — funcionalidades", () => {
   test("busca de viagens entre cidades", async ({ page, request }) => {
@@ -430,5 +477,326 @@ test.describe("Jornada PASSAGEIRO — funcionalidades", () => {
       .toBe("CANCELLED");
     await showCaption(page, "Passo — reserva cancelada e confirmada na API", 1600);
     await pause(page, 1300);
+  });
+
+  test("pedido de vaga pela UI", async ({ page, request }) => {
+    const driver = await createUser(request, "DRIVER");
+    const passenger = await createUser(request, "PASSENGER");
+    // Preço único ajuda a identificar o card da nossa carona na lista de resultados.
+    const priceValue = ((2000 + (Date.now() % 7000)) / 100).toFixed(2);
+    const priceLabel = priceValue.replace(".", ",");
+    const { ride } = await createDriverRide(request, driver.token, {
+      originCity: "São Paulo",
+      destinationCity: "Campinas",
+      totalSeats: 2,
+      pricePerPassenger: priceValue,
+    });
+    await loginPassenger(page, passenger);
+
+    // Funcionalidade: buscar a carona entre cidades e enviar o pedido de vaga.
+    await showCaption(page, "Passo — abrindo a busca de viagens", 1400);
+    await page.goto("/buscar", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { name: "Buscar" })).toBeVisible();
+    await page.getByRole("tab", { name: "Entre cidades" }).click();
+    await expect(page.getByRole("tab", { name: "Entre cidades" })).toHaveAttribute("aria-selected", "true");
+    await showCaption(page, "Passo — selecionando São Paulo e Campinas no Mapbox", 1400);
+
+    const from = page.getByLabel("Saindo de (cidade)");
+    await from.fill("São Paulo");
+    const fromOption = page.getByRole("option", { name: /^São Paulo\b/ }).first();
+    await expect(fromOption).toBeVisible({ timeout: 30_000 });
+    await fromOption.click();
+    await expect(from).toHaveValue("São Paulo");
+
+    const to = page.getByLabel("Indo para (cidade)");
+    await to.fill("Campinas");
+    const toOption = page.getByRole("option", { name: /^Campinas\b/ }).first();
+    await expect(toOption).toBeVisible({ timeout: 30_000 });
+    await toOption.click();
+    await expect(to).toHaveValue("Campinas");
+    await pause(page, 600);
+
+    await page.getByRole("button", { name: "Buscar viagens" }).click();
+    const rideTitle = `${ride.originCity} → ${ride.destinationCity}`;
+    await expect(page.getByText(rideTitle).first()).toBeVisible({ timeout: 30_000 });
+    const rideCard = page
+      .getByRole("article")
+      .filter({ hasText: rideTitle })
+      .filter({ hasText: priceLabel })
+      .first();
+    await expect(rideCard).toBeVisible({ timeout: 30_000 });
+    await showCaption(page, "Passo — carona encontrada; abrindo o pedido de vaga", 1400);
+    await pause(page, 700);
+
+    await rideCard.getByRole("button", { name: "Pedir vaga" }).click();
+    await page.waitForURL(/\/viagem\/pedido/, { timeout: 20_000 });
+    await expect(page.getByRole("heading", { name: "Pedir vaga" })).toBeVisible();
+    await showCaption(page, "Passo — preenchendo nome e bagagem do pedido", 1400);
+    await page.getByLabel("Seu nome").fill(`Passageira UI ${Date.now()}`);
+    await page.getByRole("button", { name: "Não, só eu" }).click();
+    await pause(page, 600);
+    await page.getByRole("button", { name: "Enviar pedido ao motorista" }).click();
+    await expect(page.getByText("Pedido enviado ao motorista")).toBeVisible({ timeout: 30_000 });
+    await showCaption(page, "Passo — pedido enviado; conferindo PENDING na API", 1500);
+
+    await expect
+      .poll(
+        async () => {
+          const response = await request.get(`${KONG}/api/rides/bookings/mine`, {
+            headers: auth(passenger.token),
+          });
+          if (response.status() !== 200) return `HTTP ${response.status()}`;
+          const bookings = (await response.json()) as Array<{
+            booking: { id: string; status: string };
+            ride: { id: string };
+          }>;
+          return bookings.find((item) => item.ride.id === ride.id)?.booking.status ?? "missing";
+        },
+        { timeout: 30_000, intervals: [500, 1000, 2000] },
+      )
+      .toBe("PENDING");
+    await settle(page, 700);
+    await pause(page, 900);
+  });
+
+  test("pagamento da reserva com cartão", async ({ page, request }) => {
+    const { passenger, ride, bookingId } = await setupAcceptedRide(request, { pricePerPassenger: "30.00" });
+
+    // Pré-inicia a cobrança via API (idempotente). O dev do Next monta a tela duas
+    // vezes em StrictMode; sem a cobrança já existente, os dois POSTs simultâneos
+    // disputam a mesma reserva e o segundo derruba a tela com erro de concorrência.
+    const paymentInit = await request.post(`${KONG}/api/rides/${ride.id}/requests/${bookingId}/payment`, {
+      headers: auth(passenger.token),
+    });
+    expect(paymentInit.status(), await paymentInit.text()).toBe(200);
+
+    await loginPassenger(page, passenger);
+
+    // Funcionalidade: pagar a reserva aceita no checkout do Stripe com cartão de teste.
+    await showCaption(page, "Passo — abrindo a reserva pendente de pagamento", 1400);
+    await page.goto("/corridas", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { name: "Corridas" })).toBeVisible();
+    await expect(page.getByText(ride.destinationCity).first()).toBeVisible({ timeout: 30_000 });
+    const detailLink = page.getByRole("link", { name: /Detalhes e bagagem|Ver reserva/i });
+    if ((await detailLink.count()) > 0) {
+      await detailLink.first().click();
+    } else {
+      await page.goto(`/viagem/reserva?id=${encodeURIComponent(bookingId)}`, { waitUntil: "domcontentloaded" });
+    }
+    await expect(page.getByRole("heading", { name: "Minha reserva" })).toBeVisible({ timeout: 20_000 });
+
+    const payLink = page.getByRole("link", { name: /Pagar R\$\s*30,00/ });
+    await expect(payLink).toBeVisible({ timeout: 20_000 });
+    await showCaption(page, "Passo — abrindo o checkout do Stripe", 1400);
+    await pause(page, 700);
+    await payLink.click();
+    await page.waitForURL(/\/viagem\/pagamento\?/, { timeout: 20_000 });
+    await expect(page.getByText("Forma de pagamento")).toBeVisible({ timeout: 60_000 });
+
+    // PaymentElement do Stripe: campos ficam dentro do iframe seguro.
+    const cardFrame = await findStripeCardFrame(page);
+    const cardNumber = cardFrame.getByRole("textbox", { name: "Número do cartão" });
+    await expect(cardNumber).toBeVisible({ timeout: 20_000 });
+    await showCaption(page, "Passo — preenchendo o cartão de teste do Stripe", 1500);
+    await cardNumber.fill("4242 4242 4242 4242");
+    await cardFrame.getByRole("textbox", { name: "Data de validade" }).fill("12/34");
+    await cardFrame.getByRole("textbox", { name: "Código de segurança" }).fill("123");
+    await pause(page, 700);
+
+    const payButton = page.getByRole("button", { name: /Pagar R\$\s*30,00/ });
+    await expect(payButton).toBeEnabled({ timeout: 30_000 });
+    await payButton.click();
+    await page.waitForURL(/\/viagem\/pagamento\/status/, { timeout: 60_000 });
+    await expect(page.getByText("Vaga paga!")).toBeVisible({ timeout: 60_000 });
+    await showCaption(page, "Passo — pagamento aprovado; conferindo PAID na API", 1600);
+
+    await expect
+      .poll(
+        async () => {
+          const response = await request.get(`${KONG}/api/rides/bookings/mine`, {
+            headers: auth(passenger.token),
+          });
+          if (response.status() !== 200) return `HTTP ${response.status()}`;
+          const bookings = (await response.json()) as Array<{
+            booking: { id: string; paymentStatus: string };
+          }>;
+          return bookings.find((item) => item.booking.id === bookingId)?.booking.paymentStatus ?? "missing";
+        },
+        { timeout: 30_000, intervals: [500, 1000, 2000] },
+      )
+      .toBe("PAID");
+    await settle(page, 700);
+    await pause(page, 1000);
+  });
+
+  test("chat: enviar anexo de imagem", async ({ page, request }) => {
+    const { driver, passenger, ride } = await setupAcceptedRide(request);
+    const conversationId = await waitForChatByRide(request, driver.token, ride.id);
+    await expect
+      .poll(
+        async () => {
+          const response = await request.get(`${CHAT}/conversations?limit=100`, {
+            headers: auth(passenger.token),
+          });
+          if (response.status() !== 200) return false;
+          const conversations = (await response.json()) as Array<{ id?: string; _id?: string }>;
+          return conversations.some((conversation) => (conversation.id ?? conversation._id) === conversationId);
+        },
+        { timeout: 30_000, intervals: [500, 1000, 2000, 3000] },
+      )
+      .toBe(true);
+    await loginPassenger(page, passenger);
+
+    // Funcionalidade: anexar uma imagem pela UI e enviar ao grupo da viagem.
+    await showCaption(page, "Passo — abrindo a conversa da viagem", 1400);
+    await openConversationInUi(page, ride.destinationCity);
+    await expect(page.getByRole("heading", { name: new RegExp(ride.destinationCity) })).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByRole("log", { name: "Mensagens" })).toBeVisible({ timeout: 20_000 });
+    await showCaption(page, "Passo — anexando a imagem no compositor", 1500);
+
+    const imageInput = page.locator('input[type="file"][accept*="image"]').first();
+    await imageInput.setInputFiles(PHOTO_FIXTURE);
+    await expect(page.getByLabel("Anexos a enviar")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("img", { name: "e2e-photo.png" })).toBeVisible({ timeout: 20_000 });
+    const sendButton = page.getByRole("button", { name: "Enviar mensagem" });
+    await expect(sendButton).toBeEnabled({ timeout: 30_000 });
+    await showCaption(page, "Passo — imagem pronta; enviando ao grupo", 1400);
+    await pause(page, 600);
+    await sendButton.click();
+
+    await expect
+      .poll(
+        async () => {
+          const response = await request.get(`${CHAT}/conversations/${conversationId}/messages?limit=100`, {
+            headers: auth(driver.token),
+          });
+          if (response.status() !== 200) return 0;
+          const messages = (await response.json()) as Array<{ attachments?: unknown[] }>;
+          return messages.reduce((total, message) => total + (message.attachments?.length ?? 0), 0);
+        },
+        { timeout: 30_000, intervals: [500, 1000, 2000] },
+      )
+      .toBeGreaterThan(0);
+    await showCaption(page, "Passo — anexo confirmado no servidor", 1500);
+    await settle(page, 700);
+    await pause(page, 900);
+  });
+
+  test("notificações: filtrar não lidas e marcar como lidas", async ({ page, request }) => {
+    const { passenger } = await setupAcceptedRide(request);
+    await waitForAcceptedNotification(request, passenger.token);
+    await loginPassenger(page, passenger);
+
+    // Funcionalidade: filtrar somente não lidas e marcar todas como lidas.
+    await showCaption(page, "Passo — abrindo as notificações", 1400);
+    await page.goto("/notificacoes", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { name: "Notificações" })).toBeVisible();
+    await expect(page.getByText("Vaga confirmada").first()).toBeVisible({ timeout: 30_000 });
+
+    await showCaption(page, "Passo — filtrando somente notificações não lidas", 1400);
+    const unreadFilter = page.getByRole("radio", { name: /^Não lidas/ });
+    await unreadFilter.click();
+    await expect(unreadFilter).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByText("Vaga confirmada").first()).toBeVisible({ timeout: 20_000 });
+    await pause(page, 600);
+
+    await showCaption(page, "Passo — marcando todas como lidas", 1400);
+    await page.getByRole("button", { name: "Marcar todas como lidas" }).click();
+    await expect(page.getByText("Tudo em dia")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText("Nenhuma notificação não lida")).toBeVisible({ timeout: 20_000 });
+    await showCaption(page, "Passo — filtro vazio após marcar todas como lidas", 1500);
+    await settle(page, 700);
+    await pause(page, 800);
+  });
+
+  test("recompensas: anúncio completo e cupom", async ({ page, request }) => {
+    const passenger = await createUser(request, "PASSENGER");
+    await loginPassenger(page, passenger);
+
+    // Funcionalidade: completar o anúncio premiado e receber o cupom de R$ 15.
+    await showCaption(page, "Passo — abrindo as recompensas", 1400);
+    await page.goto("/recompensas", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { name: "Recompensas" })).toBeVisible();
+    const progress = page.getByRole("progressbar", { name: "Progresso da missão" });
+    await expect(progress).toBeVisible({ timeout: 20_000 });
+    await expect(progress).toHaveAttribute("aria-valuenow", "0");
+    await showCaption(page, "Passo — abrindo o anúncio completo (+3)", 1400);
+    await page.getByRole("button", { name: "Anúncio completo (+3)" }).click();
+    await expect(page.getByText("Anúncio de teste")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText("Entregue os pacotes!")).toBeVisible({ timeout: 20_000 });
+
+    await showCaption(page, "Passo — entregando as 3 caixas do anúncio", 1400);
+    for (let index = 1; index <= 3; index += 1) {
+      await page.getByRole("button", { name: `Entregar caixa ${index}` }).click();
+      await expect(page.getByRole("button", { name: `Caixa ${index} entregue` })).toBeVisible();
+      await pause(page, 400);
+    }
+    const rewardButton = page.getByRole("button", { name: "Fechar e receber recompensa" });
+    await expect(rewardButton).toBeEnabled({ timeout: 25_000 });
+    await showCaption(page, "Passo — anúncio concluído; recebendo a recompensa", 1400);
+    await rewardButton.click();
+
+    await expect(page.getByText(/Você ganhou R\$\s*15/)).toBeVisible({ timeout: 30_000 });
+    await showCaption(page, "Passo — cupom de R$ 15 conquistado", 1500);
+    await pause(page, 700);
+    await page.getByRole("button", { name: "Ver meus cupons" }).click();
+    await expect(page.getByRole("heading", { name: "Seus cupons" })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("button", { name: /Copiar código/ }).first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText("Disponível").first()).toBeVisible({ timeout: 20_000 });
+    await showCaption(page, "Passo — cupom e código disponíveis na lista", 1500);
+    await settle(page, 700);
+    await pause(page, 1000);
+  });
+
+  test("cadastro de conta no Keycloak", async ({ page }) => {
+    const suffix = Date.now();
+    const username = `e2e-ui-${suffix}`;
+    const email = `${username}@raiji.test`;
+
+    // Funcionalidade: criar a conta pelo formulário real de registro do Keycloak.
+    await page.goto("/login", { waitUntil: "domcontentloaded" });
+    await showCaption(page, "Passo — abrindo o cadastro pela tela de login", 1400);
+    await page.getByRole("button", { name: /Criar conta/i }).click();
+    await page.waitForURL(/registrations/, { timeout: 30_000 });
+    await expect(page.locator("#kc-register-form")).toBeVisible();
+    await showCaption(page, "Passo — preenchendo os dados únicos da nova conta", 1400);
+    await page.locator("#username").fill(username);
+    await page.locator("#email").fill(email);
+    await page.locator("#firstName").fill("Carla");
+    await page.locator("#lastName").fill("Cadastro");
+    await page.locator("#password").fill("E2e@12345");
+    await page.locator("#password-confirm").fill("E2e@12345");
+    await pause(page, 700);
+    await showCaption(page, "Passo — registrando a conta no Keycloak", 1400);
+    await page.locator('#kc-register-form input[type="submit"]').click();
+    await page.waitForURL(/\/homepage/, { timeout: 45_000 });
+    await expect(page.getByText("Acontecendo agora")).toBeVisible({ timeout: 30_000 });
+    await showCaption(page, "Passo — conta criada e sessão iniciada na homepage", 1500);
+    await pause(page, 700);
+    await showCaption(page, "Passo — cadastro concluído com sucesso", 1400);
+    await settle(page, 700);
+    await pause(page, 1500);
+  });
+
+  test("logout", async ({ page, request }) => {
+    const passenger = await createUser(request, "PASSENGER");
+    await loginPassenger(page, passenger);
+
+    // Funcionalidade: sair da conta pelo menu Mais e voltar à tela de login.
+    await showCaption(page, "Passo — abrindo o menu Mais", 1400);
+    await page.getByRole("link", { name: "Mais", exact: true }).click();
+    await expect(page).toHaveURL(/\/mais/);
+    const logoutButton = page.getByRole("button", { name: "Sair da conta" });
+    await expect(logoutButton).toBeVisible({ timeout: 20_000 });
+    await settle(page, 700);
+    await showCaption(page, "Passo — saindo da conta", 1400);
+    await logoutButton.click();
+    await page.waitForURL(/\/login/, { timeout: 20_000 });
+    await expect(page.getByRole("button", { name: /Entrar com e-mail/i })).toBeVisible({ timeout: 20_000 });
+    await showCaption(page, "Passo — sessão encerrada; de volta ao login", 1500);
+    await settle(page, 600);
+    await pause(page, 800);
   });
 });

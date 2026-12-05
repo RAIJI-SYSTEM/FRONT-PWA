@@ -1,11 +1,16 @@
+import { execFileSync } from "node:child_process";
 import { test, expect, type APIRequestContext } from "@playwright/test";
 import {
   CHAT,
+  KONG,
+  acceptSeat,
   auth,
+  createDriverRide,
   createUser,
   loginViaKeycloak,
   openDirectChat,
   pause,
+  requestSeat,
   sendChatMessage,
   sendMessageInChatUi,
   settle,
@@ -85,6 +90,24 @@ async function openDirectConversation(
 }
 
 /**
+ * O fluxo de repasse só tem saldo quando a vaga paga pertence a uma viagem
+ * concluída. A API não expõe essa transição para o teste, então o cenário local
+ * marca a reserva como PAID e a carona como COMPLETED direto no Postgres.
+ */
+function runSql(sql: string): string {
+  try {
+    return execFileSync(
+      "docker",
+      ["exec", "raiji-postgres", "psql", "-U", "raiji", "-d", "raiji_app", "-v", "ON_ERROR_STOP=1", "-t", "-A", "-c", sql],
+      { encoding: "utf8" },
+    ).trim();
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`Postgres local indisponível (docker exec raiji-postgres): ${detail}`);
+  }
+}
+
+/**
  * Jornada ADMIN dividida em testes de uma única funcionalidade cada.
  * Login real e setup via API são pré-requisitos; nenhum teste acumula
  * funcionalidades não relacionadas.
@@ -113,6 +136,144 @@ test.describe("Jornada ADMIN", () => {
     await expect(page.getByText("Total a repassar")).toBeVisible({ timeout: 20_000 });
     await settle(page, 1200);
     await showCaption(page, "3/3 · Repasses aos motoristas — dados carregados", 1800);
+  });
+
+  test("repasses: registrar Pix", async ({ page, request }) => {
+    test.setTimeout(180_000);
+    const suffix = uniqueSuffix();
+    const driver = await createUser(request, "DRIVER");
+    const passenger = await createUser(request, "PASSENGER");
+    const admin = await createUser(request, "ADMIN");
+    const pixKey = `pix-${suffix}@raiji.test`;
+    const note = `Repasse E2E ${suffix}`;
+
+    // Setup via API: carona paga, pedido aceito e chave Pix do motorista.
+    const { ride } = await createDriverRide(request, driver.token, {
+      pricePerPassenger: "150.00",
+      departureInMinutes: 24 * 60,
+    });
+    const requestId = await requestSeat(request, passenger.token, ride.id, "Passageira Repasse E2E");
+    await acceptSeat(request, driver.token, ride.id, requestId);
+
+    const pix = await request.put(`${KONG}/api/drivers/me/pix-key`, {
+      headers: auth(driver.token),
+      data: { pixKey },
+    });
+    expect(pix.status(), await pix.text()).toBe(200);
+
+    // O saldo de repasse nasce de vaga PAID em carona COMPLETED. Como a API
+    // não expõe essas transições para o teste, o cenário local as aplica no
+    // Postgres e confirma que o saldo aparece pela API do admin.
+    expect(runSql("SELECT 1")).toBe("1");
+    const dbState = runSql(`
+      UPDATE ride_passengers
+         SET payment_status = 'PAID',
+             paid_amount_cents = ROUND(price * 100)::bigint,
+             discount_cents = 0,
+             paid_at = NOW()
+       WHERE id = '${requestId}' AND ride_id = '${ride.id}';
+      UPDATE rides
+         SET status = 'COMPLETED',
+             completed_at = NOW(),
+             updated_at = NOW()
+       WHERE id = '${ride.id}';
+      SELECT rp.payment_status || '|' || rp.paid_amount_cents || '|' || r.status
+        FROM ride_passengers rp
+        JOIN rides r ON r.id = rp.ride_id
+       WHERE rp.id = '${requestId}';
+    `);
+    const [paymentStatus, paidCents, rideStatus] = (dbState.split(/\r?\n/).filter(Boolean).at(-1) ?? "").split("|");
+    expect(paymentStatus).toBe("PAID");
+    expect(Number(paidCents)).toBeGreaterThan(0);
+    expect(rideStatus).toBe("COMPLETED");
+
+    type Balance = { driverSub: string; pixKey: string | null; amountCents: number; itemCount: number };
+    const balancesResponse = await request.get(`${KONG}/api/admin/payouts/balances`, {
+      headers: auth(admin.token),
+    });
+    expect(balancesResponse.status(), await balancesResponse.text()).toBe(200);
+    const balances = (await balancesResponse.json()) as Balance[];
+    const balance = balances.find((item) => item.driverSub === driver.sub);
+    expect(balance, "saldo de repasse do motorista E2E").toBeTruthy();
+    expect(balance!.amountCents).toBeGreaterThan(0);
+    expect(balance!.pixKey).toBe(pixKey);
+
+    // UI: login, repasses e localização do motorista pela chave Pix única.
+    await loginWithRetry(page, admin, "1/5 · Login do admin");
+    await expect(page).toHaveURL(/\/homepage/);
+    await settle(page, 800);
+    await showCaption(page, "1/5 · Login do admin concluído", 1200);
+
+    await page.goto("/mais", { waitUntil: "domcontentloaded" });
+    await expect(page.getByText("Plataforma", { exact: true })).toBeVisible();
+    await showCaption(page, "2/5 · Abrindo Repasses aos motoristas", 1000);
+    await page.getByRole("link", { name: /Repasses aos motoristas/i }).click();
+    await page.waitForURL("**/admin/repasses", { timeout: 20_000 });
+    await expect(page.getByRole("heading", { name: "Repasses aos motoristas" })).toBeVisible();
+    await expect(page.getByText("Total a repassar")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText(`Pix: ${pixKey}`)).toBeVisible({ timeout: 20_000 });
+    await settle(page, 1000);
+    await showCaption(page, "2/5 · Saldo do motorista visível nos repasses", 1500);
+
+    const driverCard = page.locator("div.MuiPaper-root").filter({ hasText: pixKey }).first();
+    await expect(driverCard).toBeVisible();
+    const registerButton = driverCard.getByRole("button", { name: "Registrar Pix" });
+    await expect(registerButton).toBeEnabled();
+    await showCaption(page, "3/5 · Abrindo o diálogo Registrar Pix", 1200);
+    await registerButton.click();
+
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("Registrar Pix enviado")).toBeVisible();
+    await expect(dialog.getByText(/Confirme que você já enviou/)).toBeVisible();
+    await expect(dialog.getByLabel("Observação (opcional)")).toBeVisible();
+    await settle(page, 800);
+    await showCaption(page, "3/5 · Diálogo do Pix aberto", 1200);
+
+    await showCaption(page, "4/5 · Preenchendo a observação e confirmando", 1200);
+    await dialog.getByLabel("Observação (opcional)").fill(note);
+    await settle(page, 800);
+
+    const postResponsePromise = page.waitForResponse(
+      (response) => response.request().method() === "POST" && response.url().includes("/api/raiji/admin/payouts"),
+    );
+    await dialog.getByRole("button", { name: "Já enviei" }).click();
+    const postResponse = await postResponsePromise;
+    expect(postResponse.status()).toBe(200);
+    await expect(page.getByText(/registrado\. O motorista foi avisado\./i)).toBeVisible({ timeout: 20_000 });
+
+    // O saldo daquele motorista sai da lista e o repasse entra no histórico.
+    await expect(page.getByText(`Pix: ${pixKey}`)).toHaveCount(0, { timeout: 20_000 });
+    await expect(page.getByText(note, { exact: true })).toBeVisible({ timeout: 20_000 });
+    await settle(page, 1200);
+    await showCaption(page, "5/5 · Histórico mostra o repasse registrado", 1800);
+    await pause(page, 1000);
+
+    // Validação final pela API: saldo zerado e repasse no histórico.
+    type Payout = {
+      driverSub: string;
+      amountCents: number;
+      itemCount: number;
+      pixKey: string | null;
+      note: string | null;
+    };
+    const afterBalancesResponse = await request.get(`${KONG}/api/admin/payouts/balances`, {
+      headers: auth(admin.token),
+    });
+    expect(afterBalancesResponse.status(), await afterBalancesResponse.text()).toBe(200);
+    const afterBalances = (await afterBalancesResponse.json()) as Balance[];
+    expect(afterBalances.some((item) => item.driverSub === driver.sub)).toBe(false);
+
+    const historyResponse = await request.get(`${KONG}/api/admin/payouts`, {
+      headers: auth(admin.token),
+    });
+    expect(historyResponse.status(), await historyResponse.text()).toBe(200);
+    const history = (await historyResponse.json()) as Payout[];
+    const payout = history.find((item) => item.driverSub === driver.sub && item.note === note);
+    expect(payout, "repasse no histórico da API").toBeTruthy();
+    expect(payout!.amountCents).toBe(balance!.amountCents);
+    expect(payout!.pixKey).toBe(pixKey);
+    expect(payout!.itemCount).toBe(1);
+    await pause(page, 1000);
   });
 
   test("controle de acesso: passageiro não vê plataforma", async ({ page, request }) => {
