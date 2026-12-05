@@ -197,40 +197,47 @@ test.describe("Jornada ADMIN", () => {
     });
     await sendChatMessage(request, passenger.token, conversationId, marker);
 
-    await loginWithRetry(page, admin, "1/5 · Login do admin");
+    await loginWithRetry(page, admin, "1/4 · Login do admin");
     await expect(page).toHaveURL(/\/homepage/);
     await settle(page, 800);
-    await showCaption(page, "1/5 · Login do admin concluído", 1200);
+    await showCaption(page, "1/4 · Login do admin concluído", 1200);
 
-    // O admin abre a própria caixa de entrada antes de moderar pela API.
-    await page.goto("/mensagens", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("heading", { name: "Mensagens" })).toBeVisible();
-    await expect(
-      page.getByText("Quando um motorista aceitar sua corrida ou encomenda, vocês podem conversar por aqui."),
-    ).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByText(marker)).toHaveCount(0);
-    await settle(page, 1200);
-    await showCaption(page, "2/5 · Área de mensagens do admin (sem a conversa privada)", 1500);
-
-    await showCaption(page, "3/5 · Moderação: GET /chat/users (200)", 1200);
-    const usersResponse = await request.get(`${CHAT}/users?limit=100`, {
-      headers: auth(admin.token),
+    // O admin entra na conversa privada para moderar e vê a mensagem denunciada.
+    await showCaption(page, "2/4 · Abrindo a conversa para moderação", 1400);
+    await page.goto(`/mensagens/conversa?id=${encodeURIComponent(conversationId)}`, {
+      waitUntil: "domcontentloaded",
     });
-    expect(usersResponse.status(), await usersResponse.text()).toBe(200);
-    await pause(page, 1000);
+    await expect(page.getByText(marker).first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("log", { name: "Mensagens" })).toBeVisible({ timeout: 20_000 });
+    await settle(page, 900);
+    await showCaption(page, "2/4 · Conversa aberta: mensagem do participante visível", 1500);
 
-    await showCaption(page, "4/5 · Moderação: DELETE da conversa (204)", 1200);
-    const removed = await request.delete(`${CHAT}/conversations/${conversationId}`, {
-      headers: auth(admin.token),
+    // O botão de moderação só aparece para admin e apaga a conversa para todos.
+    const deleteButton = page.getByRole("button", { name: "Apagar conversa" });
+    await expect(deleteButton).toBeVisible({ timeout: 20_000 });
+    await showCaption(page, "3/4 · Apagando a conversa pela interface do admin", 1400);
+    page.once("dialog", async (dialog) => {
+      await dialog.accept();
     });
-    expect(removed.status(), await removed.text()).toBe(204);
-    await pause(page, 1000);
+    await deleteButton.click();
+    await page.waitForURL(/\/mensagens$/, { timeout: 20_000 });
+    await expect(page.getByRole("heading", { name: "Mensagens" })).toBeVisible({ timeout: 20_000 });
+    await showCaption(page, "3/4 · Conversa apagada; caixa de entrada vazia", 1500);
+    await settle(page, 800);
 
-    await showCaption(page, "5/5 · Moderação: 404 para o participante", 1500);
-    const gone = await request.get(`${CHAT}/conversations/${conversationId}`, {
-      headers: auth(passenger.token),
-    });
-    expect(gone.status()).toBe(404);
+    // Confirma no servidor que a conversa deixou de existir para o participante.
+    await showCaption(page, "4/4 · Confirmando no servidor (404 para o participante)", 1400);
+    await expect
+      .poll(
+        async () => {
+          const gone = await request.get(`${CHAT}/conversations/${conversationId}`, {
+            headers: auth(passenger.token),
+          });
+          return gone.status();
+        },
+        { timeout: 20_000, intervals: [500, 1000, 2000] },
+      )
+      .toBe(404);
     await pause(page, 1200);
   });
 });

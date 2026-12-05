@@ -75,11 +75,21 @@ const isPreferencesPatch = (response: Response) =>
 
 test.describe("Jornada PASSAGEIRO — funcionalidades", () => {
   test("busca de viagens entre cidades", async ({ page, request }) => {
+    test.setTimeout(180_000);
+    const driver = await createUser(request, "DRIVER");
     const passenger = await createUser(request, "PASSENGER");
+    // Carona real para a busca por cidade encontrar (São Paulo → Campinas).
+    const { ride } = await createDriverRide(request, driver.token, {
+      originCity: "São Paulo",
+      destinationCity: "Campinas",
+      departureInMinutes: 2 * 24 * 60,
+      totalSeats: 3,
+      pricePerPassenger: "25.00",
+    });
     await loginPassenger(page, passenger);
 
     // Homepage: atalho que abre a busca.
-    await showCaption(page, "Passo — homepage e atalho de busca", 1400);
+    await showCaption(page, "Passo 1/5 — homepage e atalho de busca", 1400);
     await expect(page.getByText("Motoristas, códigos ou viagens")).toBeVisible();
     await expect(page.getByText("Acontecendo agora")).toBeVisible();
     await settle(page, 700);
@@ -88,22 +98,41 @@ test.describe("Jornada PASSAGEIRO — funcionalidades", () => {
     await expect(page).toHaveURL(/\/buscar/);
     await expect(page.getByRole("heading", { name: "Buscar" })).toBeVisible();
 
-    // Funcionalidade: form de viagens entre cidades e sua validação.
-    await showCaption(page, "Passo — aba Entre cidades", 1400);
+    // Funcionalidade: buscar viagens publicadas entre duas cidades.
+    await showCaption(page, "Passo 2/5 — aba Entre cidades", 1400);
     await page.getByRole("tab", { name: "Entre cidades" }).click();
     await expect(page.getByRole("tab", { name: "Entre cidades" })).toHaveAttribute("aria-selected", "true");
-    await expect(page.getByLabel("Saindo de (cidade)")).toBeVisible();
-    await expect(page.getByLabel("Indo para (cidade)")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Inverter cidades" })).toBeVisible();
-    await page.getByRole("radio", { name: "Amanhã" }).click();
-    await expect(page.getByRole("radio", { name: "Amanhã" })).toHaveAttribute("aria-checked", "true");
-    await showCaption(page, "Passo — validação do formulário sem cidades", 1400);
+
+    const from = page.getByRole("combobox", { name: "Saindo de (cidade)" });
+    const to = page.getByRole("combobox", { name: "Indo para (cidade)" });
+    await expect(from).toBeVisible();
+    await expect(to).toBeVisible();
+
+    await showCaption(page, "Passo 3/5 — digitando a cidade de origem (São Paulo)", 1400);
+    await from.fill("São Paulo");
+    const saoPaulo = page.getByRole("option", { name: /^São Paulo\b.*Brasil/i }).first();
+    await expect(saoPaulo).toBeVisible({ timeout: 20_000 });
+    await saoPaulo.click();
     await pause(page, 600);
+
+    await showCaption(page, "Passo 4/5 — digitando a cidade de destino (Campinas)", 1400);
+    await to.fill("Campinas");
+    const campinas = page.getByRole("option", { name: /^Campinas\b.*Brasil/i }).first();
+    await expect(campinas).toBeVisible({ timeout: 20_000 });
+    await campinas.click();
+    await pause(page, 600);
+
+    await showCaption(page, "Passo 4/5 — buscando viagens entre as cidades", 1400);
     await page.getByRole("button", { name: "Buscar viagens" }).click();
-    await expect(page.getByText("Escolha as duas cidades.")).toBeVisible();
-    await showCaption(page, "Passo — formulário validado", 1400);
-    await settle(page, 600);
-    await pause(page, 700);
+
+    // Resultado real da busca: a carona publicada no setup aparece com as cidades.
+    // (execuções antigas podem ter deixado outras caronas no mesmo trecho)
+    await expect(page.getByText(/\d+ viage(?:m|ns) de São Paulo para Campinas/i)).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(ride.destinationCity).first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText(/R\$\s*25,00/).first()).toBeVisible({ timeout: 20_000 });
+    await showCaption(page, "Passo 5/5 — viagem encontrada de São Paulo para Campinas", 1600);
+    await settle(page, 700);
+    await pause(page, 900);
   });
 
   test("histórico exibe carona aceita", async ({ page, request }) => {

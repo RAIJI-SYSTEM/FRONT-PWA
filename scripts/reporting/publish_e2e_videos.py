@@ -196,9 +196,10 @@ def main(repo: Path) -> None:
 
     cards = "\n".join(
         f"<article><h2>{html.escape(label)}</h2>"
-        f"<video controls preload='metadata' src='videos/{html.escape(filename)}'></video>"
+        f"<video controls playsinline preload='metadata' src='videos/{html.escape(filename)}'></video>"
         f"<p class='dur'>⏱ {html.escape(format_duration(duration))}</p>"
-        f"<p><a href='videos/{html.escape(filename)}'>Abrir vídeo em nova aba</a></p></article>"
+        f"<p><button class='fs' onclick=\"openFs('videos/{html.escape(filename)}')\">⛶ Tela cheia</button>"
+        f"<a href='videos/{html.escape(filename)}'>Abrir vídeo em nova aba</a></p></article>"
         for label, filename, duration in items
     ) or "<p>Nenhum vídeo encontrado nesta execução.</p>"
 
@@ -212,11 +213,41 @@ article{{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:1re
 h2{{font-size:.95rem;min-height:2.4em}} video{{width:100%;border-radius:8px;background:#000}}
 .dur{{color:#059669;font-weight:700;margin:.5rem 0 0}}
 a{{color:#1d4ed8;font-weight:600}}
+.fs{{border:0;border-radius:999px;background:#0f172a;color:#fff;font:700 .9rem system-ui;padding:.55rem .9rem;cursor:pointer;margin-right:.75rem}}
+#fs-overlay{{display:none;position:fixed;inset:0;z-index:99999;background:#000;align-items:center;justify-content:center}}
+#fs-overlay.open{{display:flex}}
+#fs-video{{width:100%;height:100%;background:#000}}
+#fs-close{{position:absolute;top:16px;right:16px;z-index:2;border:0;border-radius:999px;background:#fff;color:#111;font-weight:700;padding:.6rem 1rem;cursor:pointer}}
 </style>
 <p><a href="index.html">← Relatório Playwright</a></p>
 <h1>Vídeos E2E — {html.escape(display)}</h1>
 <p class="sub">{len(items)} vídeo(s) · {html.escape(format_duration(total_seconds))} no total.</p>
-<div class="grid">{cards}</div></html>"""
+<div class="grid">{cards}</div>
+<div id="fs-overlay" aria-hidden="true">
+  <button id="fs-close" onclick="closeFs()">Fechar ✕</button>
+  <video id="fs-video" controls playsinline></video>
+</div>
+<script>
+const overlay = document.getElementById('fs-overlay');
+const fsVideo = document.getElementById('fs-video');
+function openFs(src) {{
+  fsVideo.src = src;
+  overlay.classList.add('open');
+  overlay.setAttribute('aria-hidden', 'false');
+  fsVideo.play().catch(() => {{}});
+  if (overlay.requestFullscreen) overlay.requestFullscreen().catch(() => {{}});
+}}
+function closeFs() {{
+  fsVideo.pause();
+  fsVideo.removeAttribute('src');
+  fsVideo.load();
+  overlay.classList.remove('open');
+  overlay.setAttribute('aria-hidden', 'true');
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {{}});
+}}
+document.addEventListener('keydown', (event) => {{ if (event.key === 'Escape') closeFs(); }});
+</script>
+</html>"""
     (dst / "videos.html").write_text(page, encoding="utf-8")
     print(f"{repo_name}: {len(items)} vídeo(s) publicados em {dst}")
 
