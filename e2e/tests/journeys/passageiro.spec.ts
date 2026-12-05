@@ -162,6 +162,12 @@ async function waitForAcceptedNotification(request: APIRequestContext, passenger
     .toBe(true);
 }
 
+// Ambiente não destrutivo: as jornadas criam contas/entidades reais, então
+// E2E_READONLY=1 as desativa (ui/api continuam rodando porque são read-only).
+test.beforeEach(() => {
+  test.skip(process.env.E2E_READONLY === "1", "E2E_READONLY=1: jornada destrutiva desativada");
+});
+
 test.describe("Jornada PASSAGEIRO — funcionalidades", () => {
   test("busca de viagens entre cidades", async ({ page, request }) => {
     test.setTimeout(180_000);

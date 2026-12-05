@@ -34,6 +34,23 @@ npx playwright test --project=journeys tests/journeys/passageiro.spec.ts
 O projeto `journeys` já está configurado com `video: "on"`,
 `videoSize: 1280x720`, trace em falha e screenshot em falha.
 
+## URLs e execução read-only
+
+O alvo do front é `FRONT_URL`, com fallback para `E2E_BASE_URL` e, por último,
+`http://localhost:3000`. Kong e Admin API do Keycloak usam `KONG_URL` e
+`KEYCLOAK_ADMIN_URL` (padrões `http://localhost:8000` e `http://localhost:8180`).
+
+As jornadas criam contas, veículos, caronas, empresas e conversas reais. Para
+uma execução em ambiente compartilhado/não destrutivo, defina
+`E2E_READONLY=1`: os quatro specs de `journeys` são pulados por um
+`test.beforeEach` com `test.skip`, enquanto `ui` e `api` continuam rodando
+(esses dois projetos só leem estado):
+
+```bash
+E2E_READONLY=1 FRONT_URL=https://front.exemplo \
+  npx playwright test --project=ui --project=api --project=journeys
+```
+
 ## Ritmo dos vídeos
 
 As ações do navegador rodam com `slowMo` (padrão **900 ms por ação**) e as

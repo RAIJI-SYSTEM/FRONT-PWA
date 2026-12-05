@@ -21,8 +21,11 @@ export default defineConfig({
       provider: "v8",
       reporter: ["text", "html", "lcov", "json-summary"],
       reportsDirectory: "coverage",
-      // Escopo: camada de lógica/serviços + componentes compartilhados.
-      // src/app (rotas Next) e src/features (telas) entram no e2e/load-tests.
+      // IMPORTANTE: o coverage padrão (`npm run coverage`) cobre apenas a camada
+      // de lógica/serviços + componentes compartilhados — NÃO é o app inteiro.
+      // src/app (rotas Next) e src/features (telas) ficam de fora e entram no
+      // e2e/load-tests. Para o número honesto de todo o `src`, use
+      // `npm run coverage:all` (reportsDirectory=coverage-all, thresholds 0).
       include: [
         "src/utils/**/*.{ts,tsx}",
         "src/hooks/**/*.{ts,tsx}",

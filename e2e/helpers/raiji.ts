@@ -1,6 +1,6 @@
 import { APIRequestContext, expect } from "@playwright/test";
 
-export const FRONT = process.env.FRONT_URL ?? "http://localhost:3000";
+export const FRONT = process.env.FRONT_URL ?? process.env.E2E_BASE_URL ?? "http://localhost:3000";
 export const KONG = process.env.KONG_URL ?? "http://localhost:8000";
 
 export const auth = (token: string) => ({ Authorization: `Bearer ${token}` });

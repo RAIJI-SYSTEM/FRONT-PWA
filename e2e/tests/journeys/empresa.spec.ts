@@ -169,6 +169,12 @@ async function registerCompanyViaUi(page: Page, cnpjs: TestCnpj[]): Promise<{ id
   throw new Error("Nenhum CNPJ de teste livre para cadastrar a empresa");
 }
 
+// Ambiente não destrutivo: as jornadas criam contas/entidades reais, então
+// E2E_READONLY=1 as desativa (ui/api continuam rodando porque são read-only).
+test.beforeEach(() => {
+  test.skip(process.env.E2E_READONLY === "1", "E2E_READONLY=1: jornada destrutiva desativada");
+});
+
 test.describe("Jornada EMPRESA (PJ) — ações por funcionalidade", () => {
   test("cadastro de empresa por CNPJ", async ({ page, request }) => {
     test.setTimeout(120_000);

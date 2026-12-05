@@ -112,6 +112,12 @@ function runSql(sql: string): string {
  * Login real e setup via API são pré-requisitos; nenhum teste acumula
  * funcionalidades não relacionadas.
  */
+// Ambiente não destrutivo: as jornadas criam contas/entidades reais, então
+// E2E_READONLY=1 as desativa (ui/api continuam rodando porque são read-only).
+test.beforeEach(() => {
+  test.skip(process.env.E2E_READONLY === "1", "E2E_READONLY=1: jornada destrutiva desativada");
+});
+
 test.describe("Jornada ADMIN", () => {
   test("repasses: acesso e dados", async ({ page, request }) => {
     test.setTimeout(120_000);

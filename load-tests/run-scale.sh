@@ -2,11 +2,14 @@
 # =============================================================================
 # Comparativo 1×N do FRONT-PWA (Next.js) com Locust
 #
-# Sobe N processos `next start` (portas 3201..320N), executa a MESMA carga e
-# grava os resultados para o probe-exporter/Grafana.
+# Sobe N processos `next start` (portas 3201..320N) e executa a MESMA carga
+# POR INSTÂNCIA (USERS_PER_INSTANCE, padrão = USERS), gravando os resultados
+# para o probe-exporter/Grafana. Assim N=2 recebe o dobro da carga total de N=1,
+# em vez de dividir a mesma carga entre as instâncias.
 #
 # Uso:
 #   N_LIST="1 2" USERS=40 HOLD=20 ./run-scale.sh
+#   N_LIST="1 2" USERS_PER_INSTANCE=40 HOLD=20 ./run-scale.sh
 # =============================================================================
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
@@ -15,7 +18,8 @@ ROOT=$(cd "$HERE/.." && pwd)
 
 N_LIST="${N_LIST:-1 2}"
 USERS="${USERS:-40}"
-USERS_PER_INSTANCE="${USERS_PER_INSTANCE:-}"
+# Mesma carga por instância por padrão: o total cresce com N (N=2 => 2×USERS).
+USERS_PER_INSTANCE="${USERS_PER_INSTANCE:-$USERS}"
 SPAWN="${SPAWN:-5}"
 HOLD="${HOLD:-20}"
 PROCS="${PROCS:-1}"
@@ -83,15 +87,11 @@ annotate() {
 
 for n in $N_LIST; do
   echo
-  echo "[i] ===== FRONT N=$n instância(s) · $USERS usuários · ${HOLD}s ====="
+  echo "[i] ===== FRONT N=$n instância(s) · $USERS_PER_INSTANCE usuários/instância · ${HOLD}s ====="
   start_instances "$n" || exit 1
   urls=$(urls_for "$n")
-  if [ -n "$USERS_PER_INSTANCE" ]; then
-    run_users=$((n * USERS_PER_INSTANCE)); mode="por instância ($USERS_PER_INSTANCE cada)"
-  else
-    run_users=$USERS; mode="carga fixa"
-  fi
-  echo "[i] carga total: $run_users usuários ($mode)"
+  run_users=$((n * USERS_PER_INSTANCE))
+  echo "[i] carga total: $run_users usuários (mesma carga por instância: $USERS_PER_INSTANCE cada)"
   annotate "Início escala FRONT N=$n (users=$run_users)"
   procs_args=()
   [ "$PROCS" -gt 1 ] && procs_args=(--processes "$PROCS" --master-bind-port "${MASTER_PORT:-5557}")

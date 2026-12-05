@@ -52,7 +52,9 @@ let seq = 0;
 beforeEach(() => {
   mem = memoryStore();
   resetLocalMediaForTests(mem.store);
-  fetchMock = vi.fn(async () => new Response(new Blob(["bytes"]), { status: 200 }));
+  // Corpo como Uint8Array (e não Blob do jsdom): o Response do Node/undici exige
+  // um stream, que o Blob do jsdom não implementa.
+  fetchMock = vi.fn(async () => new Response(new Uint8Array([0x62, 0x79, 0x74, 0x65, 0x73]), { status: 200 }));
   vi.stubGlobal("fetch", fetchMock);
   (URL as unknown as { createObjectURL: () => string }).createObjectURL = vi.fn(() => `blob:local-${++seq}`);
   (URL as unknown as { revokeObjectURL: () => void }).revokeObjectURL = vi.fn();

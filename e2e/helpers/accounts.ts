@@ -12,7 +12,7 @@ export { clearCaption, pause, settle, showCaption } from "./pacing";
  * front -> BFF do Next -> Kong -> monólito/chat.
  */
 
-export const FRONT = process.env.FRONT_URL ?? "http://localhost:3000";
+export const FRONT = process.env.FRONT_URL ?? process.env.E2E_BASE_URL ?? "http://localhost:3000";
 export const KONG = process.env.KONG_URL ?? "http://localhost:8000";
 export const KC_ADMIN = process.env.KEYCLOAK_ADMIN_URL ?? "http://localhost:8180";
 export const CHAT = `${KONG}/chat`;

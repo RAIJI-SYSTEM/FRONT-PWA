@@ -156,12 +156,14 @@ describe("rateDriver", () => {
     expect(item.rating).toMatchObject({ stars: 3, tags: [] });
   });
 
-  it("tolera falha ao gravar no localStorage", async () => {
+  it("tolera falha ao gravar no localStorage e devolve o item sem avaliação persistida", async () => {
     const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new Error("quota");
     });
     backendMock.mockResolvedValue([{ booking: booking(), ride: ride() }]);
-    await expect(rateDriver("rides", "b1", { stars: 4 })).resolves.toBeDefined();
+    const item = await rateDriver("rides", "b1", { stars: 4 });
+    expect(item).toMatchObject({ id: "b1", status: "scheduled", rating: undefined });
+    expect(localStorage.getItem(RATINGS_KEY)).toBeNull();
     spy.mockRestore();
   });
 });

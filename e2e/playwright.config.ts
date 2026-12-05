@@ -1,6 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const FRONT = process.env.FRONT_URL ?? "http://localhost:3000";
+const FRONT = process.env.FRONT_URL ?? process.env.E2E_BASE_URL ?? "http://localhost:3000";
 /**
  * Saída configurável para permitir que as jornadas por tipo de conta rodem em
  * paralelo (cada subagente usa a própria pasta) sem uma execução apagar os

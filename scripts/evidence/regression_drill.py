@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""Executa uma quebra controlada em uma worktree temporária e mede a regressão."""
+"""Quebra controlada em worktree temporária, com baseline antes/depois da quebra.
+
+A suíte é executada duas vezes na mesma worktree (HEAD):
+  1. baseline, antes de qualquer alteração;
+  2. depois da quebra.
+Falhas induzidas = falhas_com_quebra - falhas_baseline. O script sai com
+exit 1 se a quebra não aumentar o número de falhas (inclusive quando já havia
+falhas legítimas no baseline).
+"""
 import json
 import os
 import subprocess
@@ -34,19 +42,10 @@ CASES = {
     },
 }
 case = CASES[SLUG]
-work = Path(tempfile.mkdtemp(prefix=f"raiji-drill-{SLUG}-"))
-worktree = work / "repo"
-added = False
-try:
-    subprocess.run(["git", "-C", str(ROOT), "worktree", "add", "--detach", str(worktree), "HEAD"],
-                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
-    added = True
-    target = worktree / case["file"]
-    source = target.read_text(encoding="utf-8")
-    if case["old"] not in source:
-        raise SystemExit(f"alvo da quebra não encontrado em {target}")
-    target.write_text(source.replace(case["old"], case["new"], 1), encoding="utf-8")
 
+
+def run_suite(worktree: Path, label: str) -> tuple[int, int, str]:
+    """Executa a suíte e devolve (total, falhas, saída)."""
     env = os.environ.copy()
     if case["kind"] == "maven":
         env["JAVA_HOME"] = os.environ.get("JAVA_HOME", "/usr/lib/jvm/java-21-openjdk-amd64")
@@ -56,30 +55,60 @@ try:
             cwd=worktree, env=env, text=True, capture_output=True,
         )
         total = failed = errors = 0
-        for xml in (worktree).glob("*/target/surefire-reports/TEST-*.xml"):
+        for xml in worktree.glob("*/target/surefire-reports/TEST-*.xml"):
             suite = ET.parse(xml).getroot()
             total += int(suite.attrib.get("tests", 0))
             failed += int(suite.attrib.get("failures", 0))
             errors += int(suite.attrib.get("errors", 0))
         failed += errors
-        output = proc.stdout + proc.stderr
-    else:
-        node_modules = ROOT / "node_modules"
-        if node_modules.exists():
-            os.symlink(node_modules, worktree / "node_modules", target_is_directory=True)
-        output_file = work / "vitest.json"
-        proc = subprocess.run(
-            ["npx", "vitest", "run", "--reporter=json", f"--outputFile={output_file}"],
-            cwd=worktree, env=env, text=True, capture_output=True,
-        )
-        data = json.loads(output_file.read_text(encoding="utf-8")) if output_file.exists() else {}
-        total = int(data.get("numTotalTests", 0))
-        failed = int(data.get("numFailedTests", 0))
-        output = proc.stdout + proc.stderr
+        return total, failed, proc.stdout + proc.stderr
 
+    node_modules = ROOT / "node_modules"
+    if node_modules.exists() and not (worktree / "node_modules").exists():
+        os.symlink(node_modules, worktree / "node_modules", target_is_directory=True)
+    output_file = worktree.parent / f"vitest-{label}.json"
+    proc = subprocess.run(
+        ["npx", "vitest", "run", "--reporter=json", f"--outputFile={output_file}"],
+        cwd=worktree, env=env, text=True, capture_output=True,
+    )
+    data = json.loads(output_file.read_text(encoding="utf-8")) if output_file.exists() else {}
+    return (
+        int(data.get("numTotalTests", 0)),
+        int(data.get("numFailedTests", 0)),
+        proc.stdout + proc.stderr,
+    )
+
+
+work = Path(tempfile.mkdtemp(prefix=f"raiji-drill-{SLUG}-"))
+worktree = work / "repo"
+added = False
+exit_code = 0
+try:
+    subprocess.run(["git", "-C", str(ROOT), "worktree", "add", "--detach", str(worktree), "HEAD"],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    added = True
+    target = worktree / case["file"]
+    source = target.read_text(encoding="utf-8")
+    if case["old"] not in source:
+        raise SystemExit(f"alvo da quebra não encontrado em {target}")
+
+    # 1) Baseline antes da quebra (mesma worktree/HEAD e mesmas dependências).
+    base_total, base_failed, base_output = run_suite(worktree, "baseline")
+    base_log = REPORT / f"{SLUG}_baseline.log"
+    base_log.write_text(base_output[-100000:], encoding="utf-8")
+
+    # 2) Aplica a quebra e roda a suíte novamente.
+    target.write_text(source.replace(case["old"], case["new"], 1), encoding="utf-8")
+    total, failed, output = run_suite(worktree, "quebra")
+
+    induced = failed - base_failed
     passed = max(total - failed, 0)
-    pct = (failed / total * 100) if total else 0
-    status = "FALHA DETECTADA" if failed else "quebra não detectada"
+    pct = (induced / total * 100) if total else 0
+    detected = induced > 0
+    status = "FALHA DETECTADA" if detected else "quebra não detectada"
+    if not detected:
+        exit_code = 1
+
     log_file = REPORT / f"{SLUG}_quebra.log"
     log_file.write_text(output[-100000:], encoding="utf-8")
     html = f"""<!doctype html><html lang="pt-BR"><meta charset="utf-8">
@@ -94,18 +123,25 @@ table{{border-collapse:collapse;width:100%}}td,th{{border:1px solid #d1d5db;padd
 <tr><th>Arquivo alterado</th><td>{case['file']}</td></tr>
 <tr><th>Quebra aplicada</th><td>{case['old']} → {case['new']}</td></tr>
 <tr><th>Total de testes</th><td>{total}</td></tr>
-<tr><th>Falhas detectadas</th><td class="bad">{failed}</td></tr>
+<tr><th>Falhas no baseline</th><td>{base_failed}/{base_total}</td></tr>
+<tr><th>Falhas com a quebra</th><td class="bad">{failed}/{total}</td></tr>
+<tr><th>Falhas induzidas</th><td class="bad">{induced}</td></tr>
 <tr><th>Aprovados</th><td>{passed}</td></tr>
-<tr><th>Percentual de falha</th><td class="bad">{pct:.2f}%</td></tr>
-<tr><th>Resultado</th><td>{status}</td></tr>
+<tr><th>Percentual de falha induzida</th><td class="bad">{pct:.2f}%</td></tr>
+<tr><th>Resultado</th><td class="{'ok' if detected else 'bad'}">{status}</td></tr>
 </table>
 <p>A alteração foi feita em uma worktree temporária e removida ao final; o repositório original não foi modificado.</p>
-<p>Log completo: <a href="{log_file.name}">{log_file.name}</a></p>
+<p>Logs: <a href="{base_log.name}">baseline</a> · <a href="{log_file.name}">com a quebra</a></p>
 </html>"""
     (REPORT / f"{SLUG}_quebra.html").write_text(html, encoding="utf-8")
-    print(f"{SLUG}: {failed}/{total} falhas ({pct:.2f}%) — {status}")
+    print(
+        f"{SLUG}: baseline {base_failed}/{base_total} falhas; "
+        f"com quebra {failed}/{total}; induzidas {induced} ({pct:.2f}%) — {status}"
+    )
 finally:
     if added:
         subprocess.run(["git", "-C", str(ROOT), "worktree", "remove", "--force", str(worktree)],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.run(["rm", "-rf", str(work)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+sys.exit(exit_code)

@@ -36,6 +36,12 @@ const CNH_IMAGE = fileURLToPath(new URL("../../fixtures/e2e-photo.png", import.m
  * funcionalidade pela UI, mostra legendas no vídeo e só avança depois que o
  * estado real da tela/evento apareceu.
  */
+// Ambiente não destrutivo: as jornadas criam contas/entidades reais, então
+// E2E_READONLY=1 as desativa (ui/api continuam rodando porque são read-only).
+test.beforeEach(() => {
+  test.skip(process.env.E2E_READONLY === "1", "E2E_READONLY=1: jornada destrutiva desativada");
+});
+
 test.describe("Jornada da conta motorista", () => {
   test("cadastro de motorista: CNH e veículo", async ({ page, request }) => {
     test.setTimeout(240_000);

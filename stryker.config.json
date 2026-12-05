@@ -6,14 +6,25 @@
     "src/services/backend/client.ts",
     "src/services/board.ts",
     "src/services/rides.ts",
-    "src/services/payments.ts"
+    "src/services/payments.ts",
+    "src/utils/phone.ts",
+    "src/utils/formatDate.ts",
+    "src/utils/driverValidation.ts",
+    "src/utils/attachments.ts"
   ],
   "coverageAnalysis": "perTest",
   "reporters": [
     "html",
+    "json",
     "clear-text",
     "progress"
   ],
+  "htmlReporter": {
+    "fileName": "reports/mutation/front/mutation.html"
+  },
+  "jsonReporter": {
+    "fileName": "reports/mutation/front/mutation.json"
+  },
   "thresholds": {
     "high": 95,
     "low": 90,
