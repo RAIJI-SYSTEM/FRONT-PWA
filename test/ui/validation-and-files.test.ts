@@ -44,24 +44,26 @@ describe("driverValidation — CNH", () => {
   });
 
   it("valida número (11 dígitos, sem sequência repetida)", () => {
-    expect(validateCnh({ ...valid, number: "123" }).number).toBeDefined();
-    expect(validateCnh({ ...valid, number: "11111111111" }).number).toBeDefined();
+    expect(validateCnh({ ...valid, number: "123" }).number).toBe("O número da CNH tem 11 dígitos.");
+    expect(validateCnh({ ...valid, number: "11111111111" }).number).toBe("O número da CNH tem 11 dígitos.");
     expect(validateCnh({ ...valid, number: "12345678901" }).number).toBeUndefined();
   });
 
   it("exige categoria válida", () => {
-    expect(validateCnh({ ...valid, category: undefined }).category).toBeDefined();
-    expect(validateCnh({ ...valid, category: "Z" as never }).category).toBeDefined();
+    expect(validateCnh({ ...valid, category: undefined }).category).toBe("Escolha a categoria.");
+    expect(validateCnh({ ...valid, category: "Z" as never }).category).toBe("Escolha a categoria.");
   });
 
   it("exige validade futura", () => {
-    expect(validateCnh({ ...valid, expiresAt: "não é data" }).expiresAt).toBeDefined();
-    expect(validateCnh({ ...valid, expiresAt: "2000-01-01" }).expiresAt).toBeDefined();
+    expect(validateCnh({ ...valid, expiresAt: "não é data" }).expiresAt).toBe("Informe a validade.");
+    expect(validateCnh({ ...valid, expiresAt: "2000-01-01" }).expiresAt).toBe("Esta CNH está vencida.");
     expect(validateCnh({ ...valid, expiresAt: "2099-01-01" }).expiresAt).toBeUndefined();
   });
 
   it("exige a observação EAR", () => {
-    expect(validateCnh({ ...valid, ear: false }).ear).toBeDefined();
+    expect(validateCnh({ ...valid, ear: false }).ear).toBe(
+      "Para dirigir por aplicativo, a CNH precisa ter a observação EAR.",
+    );
   });
 });
 
@@ -79,14 +81,14 @@ describe("driverValidation — veículo", () => {
     );
     expect(Object.keys(errors).sort()).toEqual(["color", "model", "plate", "seats", "year"]);
     expect(validateVehicle({ type: "barco" as never, model: "Ok", year: 2020, color: "Azul", plate: "ABC1D23", seats: 4 }, 2026).type)
-      .toBeDefined();
+      .toBe("Escolha o tipo de veículo.");
   });
 
   it("respeita o máximo de lugares de cada tipo", () => {
-    expect(validateVehicle({ ...valid, type: "motorcycle", seats: 2 }, 2026).seats).toBeDefined();
+    expect(validateVehicle({ ...valid, type: "motorcycle", seats: 2 }, 2026).seats).toBe("De 1 a 1 lugar para moto.");
     expect(validateVehicle({ ...valid, type: "motorcycle", seats: 1 }, 2026).seats).toBeUndefined();
-    expect(validateVehicle({ ...valid, type: "van", seats: 16 }, 2026).seats).toBeDefined();
-    expect(validateVehicle({ ...valid, year: 2028 }, 2026).year).toBeDefined();
+    expect(validateVehicle({ ...valid, type: "van", seats: 16 }, 2026).seats).toBe("De 1 a 15 lugares para van.");
+    expect(validateVehicle({ ...valid, year: 2028 }, 2026).year).toBe("Aceitamos veículos a partir de 2008.");
     expect(VEHICLE_TYPES.map((t) => t.value)).toEqual(["car", "van", "motorcycle"]);
   });
 });

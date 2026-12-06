@@ -1,4 +1,4 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/services/auth", () => ({
@@ -103,27 +103,55 @@ describe("useIncrementalList", () => {
   });
 
   it("carrega mais ao chegar no sentinela (IntersectionObserver)", () => {
-    let trigger: (() => void) | undefined;
+    let callback: IntersectionObserverCallback | undefined;
+    let observed: Element | undefined;
+    const disconnect = vi.fn();
     vi.stubGlobal(
       "IntersectionObserver",
       class {
-        constructor(private cb: (entries: { isIntersecting: boolean }[]) => void) {}
-        observe() {
-          trigger = () => this.cb([{ isIntersecting: true }]);
+        constructor(cb: IntersectionObserverCallback) {
+          callback = cb;
         }
-        disconnect() {}
+        observe(element: Element) {
+          observed = element;
+        }
+        unobserve() {}
+        disconnect() {
+          disconnect();
+        }
       },
     );
 
-    const { result } = renderHook(() => {
+    function List() {
       const list = useIncrementalList(Array.from({ length: 30 }, (_, i) => i), 10);
-      // o hook observa o sentinela; o objeto ref é simulado abaixo
-      return list;
-    });
+      return (
+        <div>
+          <span data-testid="visible">{list.visible.length}</span>
+          <span data-testid="more">{String(list.hasMore)}</span>
+          <div data-testid="sentinel" ref={list.sentinelRef} />
+        </div>
+      );
+    }
 
-    // sem elemento no ref, nada acontece (ramo de saída)
-    expect(result.current.visible).toHaveLength(10);
-    expect(trigger).toBeUndefined();
+    render(<List />);
+
+    // O sentinela real do componente foi anexado e observado.
+    expect(observed).toBe(screen.getByTestId("sentinel"));
+    expect(callback).toBeTypeOf("function");
+    expect(screen.getByTestId("visible")).toHaveTextContent("10");
+
+    // Entrada que não intersecta não aumenta a lista.
+    act(() => callback!([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver));
+    expect(screen.getByTestId("visible")).toHaveTextContent("10");
+
+    act(() => callback!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
+    expect(screen.getByTestId("visible")).toHaveTextContent("20");
+    expect(screen.getByTestId("more")).toHaveTextContent("true");
+
+    act(() => callback!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
+    expect(screen.getByTestId("visible")).toHaveTextContent("30");
+    expect(screen.getByTestId("more")).toHaveTextContent("false");
+    expect(disconnect).toHaveBeenCalled();
   });
 });
 

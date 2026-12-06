@@ -15,6 +15,19 @@ on:
   push:
     branches: ['**']
   workflow_dispatch:
+    inputs:
+      base_url:
+        description: "URL do front usada pelo E2E (padrão: http://localhost:3000)"
+        required: false
+        default: "http://localhost:3000"
+      kong_url:
+        description: "URL do Kong usada pelo E2E (padrão: http://localhost:8000)"
+        required: false
+        default: "http://localhost:8000"
+      keycloak_admin_url:
+        description: "URL da Admin API do Keycloak (padrão: http://localhost:8180)"
+        required: false
+        default: "http://localhost:8180"
 
 concurrency:
   # push e pull_request da mesma branch compartilham o grupo: um cancela o outro.
@@ -50,6 +63,11 @@ jobs:
           mkdir -p reports/testes
           npx vitest run --coverage --reporter=json --outputFile=reports/testes/vitest.json
 
+      - name: Cobertura honesta de todo o src (transparência, sem threshold)
+        run: |
+          npm run coverage:all
+          node scripts/check-full-coverage.mjs
+
       - name: Gerar relatório HTML consolidado
         run: python3 scripts/reporting/generate_vitest_report.py reports/testes
 
@@ -60,6 +78,7 @@ jobs:
           name: front-coverage
           path: |
             coverage/
+            coverage-all/
             reports/testes/
           if-no-files-found: ignore
           retention-days: 14
@@ -105,9 +124,10 @@ jobs:
     timeout-minutes: 45
     env:
       COMPOSE_PROJECT_NAME: avxae-core-monolith
-      RAIJI_GATEWAY_URL: http://localhost:8000
-      FRONT_URL: http://localhost:3000
-      KONG_URL: http://localhost:8000
+      RAIJI_GATEWAY_URL: ${{ inputs.kong_url || 'http://localhost:8000' }}
+      FRONT_URL: ${{ inputs.base_url || 'http://localhost:3000' }}
+      KONG_URL: ${{ inputs.kong_url || 'http://localhost:8000' }}
+      KEYCLOAK_ADMIN_URL: ${{ inputs.keycloak_admin_url || 'http://localhost:8180' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4

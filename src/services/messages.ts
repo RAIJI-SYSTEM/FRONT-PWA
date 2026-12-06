@@ -156,6 +156,11 @@ export async function sendMessage(id: string, request: SendMessageRequest) {
   return toMessage(sent, myId());
 }
 
+/** Admin: apaga a conversa para todos os participantes (moderação). */
+export async function deleteConversation(id: string): Promise<void> {
+  await chat<void>(`/conversations/${id}`, { method: 'DELETE' });
+}
+
 /** Com quem e sobre o quê abrir uma conversa direta */
 export interface ChatTarget {
   userId: string;

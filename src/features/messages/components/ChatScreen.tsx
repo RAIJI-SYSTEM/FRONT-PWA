@@ -2,7 +2,8 @@
 
 import { Fragment, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Car, ChevronRight, Package } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { ArrowLeft, Car, ChevronRight, Package, Trash2 } from 'lucide-react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import ButtonBase from '@mui/material/ButtonBase';
@@ -14,7 +15,9 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useLockPageScroll } from '@/hooks/useLockPageScroll';
 import { usePolling } from '@/hooks/usePolling';
-import { getConversation, sendMessage } from '@/services/messages';
+import { useSession } from '@/hooks/useSession';
+import { isAdmin } from '@/services/auth';
+import { deleteConversation, getConversation, sendMessage } from '@/services/messages';
 import { ME_ID, SYSTEM_ID, type Attachment, type ChatMessage, type Conversation } from '@/types/message';
 import { formatDayLabel } from '@/utils/formatDate';
 import ChatComposer, { type OutgoingMessage } from './ChatComposer';
@@ -130,9 +133,13 @@ function ContextCard({ conversation }: { conversation: Conversation }) {
 /** Conversa com o motorista ou com o grupo da viagem compartilhada */
 export default function ChatScreen({ conversationId }: { conversationId: string }) {
   useLockPageScroll();
+  const router = useRouter();
+  const session = useSession();
+  const admin = isAdmin(session);
   const { data: conversation, error, setData } = usePolling(conversationId, getConversation, keepPolling, POLL_INTERVAL_MS);
   const [pending, setPending] = useState<PendingMessage[]>([]);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
 
   const messageCount = (conversation?.messages.length ?? 0) + pending.length;
@@ -161,6 +168,20 @@ export default function ChatScreen({ conversationId }: { conversationId: string 
       setSendError(err instanceof Error ? err.message : 'Não foi possível enviar.');
     } finally {
       setPending((prev) => prev.filter((p) => p.key !== item.key));
+    }
+  };
+
+  /** Admin: apaga a conversa para todos (moderação), com confirmação. */
+  const removeConversation = async () => {
+    if (!window.confirm('Apagar esta conversa para todos? Não dá para desfazer.')) return;
+    setDeleting(true);
+    setSendError(null);
+    try {
+      await deleteConversation(conversationId);
+      router.replace('/mensagens');
+    } catch (err) {
+      setSendError(err instanceof Error ? err.message : 'Não foi possível apagar a conversa.');
+      setDeleting(false);
     }
   };
 
@@ -233,6 +254,16 @@ export default function ChatScreen({ conversationId }: { conversationId: string 
                     : conversation.subtitle}
               </Typography>
             </Box>
+            {admin && (
+              <IconButton
+                onClick={removeConversation}
+                disabled={deleting}
+                aria-label="Apagar conversa"
+                sx={{ ml: 'auto', color: 'error.main' }}
+              >
+                {deleting ? <CircularProgress size={20} color="inherit" /> : <Trash2 size={20} />}
+              </IconButton>
+            )}
           </Stack>
         </Container>
       </Box>
