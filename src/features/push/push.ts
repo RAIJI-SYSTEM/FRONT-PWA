@@ -1,5 +1,7 @@
 /**
- * Notificações push (Firebase Cloud Messaging) no app Android, pelo plugin do Capacitor.
+ * Notificações push (Firebase Cloud Messaging) nos apps Android e iOS, pelo plugin do Capacitor.
+ * No iOS, o AppDelegate entrega ao plugin o token do Firebase (e não o da Apple), então o
+ * fluxo daqui é o mesmo nas duas plataformas.
  *
  * - Ao entrar: pergunta ao servidor se o push está ligado; se estiver, pede permissão,
  *   registra o aparelho e manda o token ao backend (PUT /api/push/devices).
@@ -9,15 +11,17 @@
  *   servidor (o celular para de avisar) e registra de novo ao desligar o silêncio. Os avisos
  *   continuam na tela de Notificações dentro do app.
  *
- * No navegador não faz nada. Sem o google-services.json no build do app, também não: registrar
- * sem ele derruba o app (erro nativo que o try/catch daqui não alcança).
+ * No navegador não faz nada. Sem o arquivo do Firebase da plataforma no build (google-services.json
+ * no Android, GoogleService-Info.plist no iOS), também não: no Android, registrar sem ele derruba
+ * o app (erro nativo que o try/catch daqui não alcança).
  */
 import { Capacitor } from '@capacitor/core';
 import { backend } from '@/services/backend/client';
 import { routes } from '@/utils/routes';
 
-/** O build do app levou o google-services.json? (definido no next.config.ts) */
-const PUSH_AVAILABLE = process.env.NEXT_PUBLIC_PUSH_AVAILABLE === 'true';
+/** O build levou o arquivo do Firebase de cada plataforma? (definido no next.config.ts) */
+const PUSH_AVAILABLE_ANDROID = process.env.NEXT_PUBLIC_PUSH_AVAILABLE === 'true';
+const PUSH_AVAILABLE_IOS = process.env.NEXT_PUBLIC_PUSH_AVAILABLE_IOS === 'true';
 
 const CHANNEL_ID = 'raiji'; // o mesmo que o backend usa (FcmSender.ANDROID_CHANNEL)
 
@@ -39,8 +43,9 @@ export function isPushMuted(): boolean {
   }
 }
 
-/** Há push neste aparelho (app Android com Firebase)? No navegador não há. */
-export const pushSupported = () => PUSH_AVAILABLE && Capacitor.isNativePlatform();
+/** Há push neste aparelho (app com o Firebase da plataforma)? No navegador não há. */
+export const pushSupported = () =>
+  Capacitor.isNativePlatform() && (Capacitor.getPlatform() === 'ios' ? PUSH_AVAILABLE_IOS : PUSH_AVAILABLE_ANDROID);
 
 /** Para onde ir ao tocar na notificação */
 export function pushTarget(data: Record<string, unknown> | undefined): string | null {

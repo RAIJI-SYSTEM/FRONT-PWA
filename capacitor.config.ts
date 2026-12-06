@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 /**
- * App Android: a interface vem da exportação estática (out/) e as rotas /api continuam no
+ * Apps Android e iOS: a interface vem da exportação estática (out/) e as rotas /api continuam no
  * servidor Next, acessado por NEXT_PUBLIC_API_URL (ver npm run build:mobile).
  */
 const config: CapacitorConfig = {

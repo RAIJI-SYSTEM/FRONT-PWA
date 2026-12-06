@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const backendMock = vi.hoisted(() => vi.fn());
-const native = vi.hoisted(() => ({ value: true }));
+const native = vi.hoisted(() => ({ value: true, platform: "android" }));
 const listeners = vi.hoisted(() => new Map<string, (arg: unknown) => unknown>());
 const plugin = vi.hoisted(() => ({
   createChannel: vi.fn(async () => undefined),
@@ -18,7 +18,7 @@ const plugin = vi.hoisted(() => ({
 }));
 
 vi.mock("@/services/backend/client", () => ({ backend: backendMock }));
-vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: () => native.value, getPlatform: () => "android" } }));
+vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: () => native.value, getPlatform: () => native.platform } }));
 vi.mock("@capacitor/push-notifications", () => ({ PushNotifications: plugin }));
 
 async function loadPush() {
@@ -36,6 +36,7 @@ beforeEach(() => {
   backendMock.mockImplementation(async (path: string) => (path === "/api/push/devices/status" ? { enabled: true } : undefined));
   plugin.register.mockClear();
   native.value = true;
+  native.platform = "android";
 });
 
 describe("silenciar notificações neste aparelho", () => {
@@ -87,5 +88,23 @@ describe("silenciar notificações neste aparelho", () => {
     toggle.click();
     await vi.waitFor(() => expect(deviceCalls("DELETE")).toHaveLength(1));
     expect(localStorage.getItem("raiji.push.muted")).toBe("true");
+  });
+});
+
+describe("push por plataforma", () => {
+  it("iOS sem o GoogleService-Info.plist no build: não pede permissão nem registra", async () => {
+    native.platform = "ios";
+    const push = await loadPush(); // só o arquivo do Android (google-services.json)
+    expect(push.pushSupported()).toBe(false);
+    await push.initPush("u1", vi.fn());
+    expect(plugin.register).not.toHaveBeenCalled();
+  });
+
+  it("iOS com o arquivo do Firebase: registra o token com a plataforma ios", async () => {
+    native.platform = "ios";
+    vi.stubEnv("NEXT_PUBLIC_PUSH_AVAILABLE_IOS", "true");
+    const push = await loadPush();
+    await push.initPush("u1", vi.fn());
+    expect(deviceCalls("PUT")[0]![1]).toMatchObject({ body: { token: "token-do-celular", platform: "ios" } });
   });
 });

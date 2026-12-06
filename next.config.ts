@@ -15,6 +15,8 @@ if (isMobile && !process.env.MOBILE_API_URL) {
 
 /** Sem o google-services.json, registrar push derruba o app Android (erro nativo, fora do alcance do try/catch) */
 const hasFirebaseConfig = existsSync(join(process.cwd(), 'android/app/google-services.json'));
+/** iOS: sem o GoogleService-Info.plist o app não cai, mas o push não funciona (nem pede permissão) */
+const hasFirebaseConfigIos = existsSync(join(process.cwd(), 'ios/App/App/GoogleService-Info.plist'));
 
 /** Só desenvolvimento: deixa abrir o `dev:lan` no navegador pelo endereço da rede (MOBILE_API_URL) */
 function lanHosts() {
@@ -36,6 +38,7 @@ const nextConfig: NextConfig = isMobile
       env: {
         NEXT_PUBLIC_API_URL: process.env.MOBILE_API_URL,
         NEXT_PUBLIC_PUSH_AVAILABLE: hasFirebaseConfig ? 'true' : 'false',
+        NEXT_PUBLIC_PUSH_AVAILABLE_IOS: hasFirebaseConfigIos ? 'true' : 'false',
       },
       // As rotas /api ficam fora deste build e os tipos delas não são gerados; a checagem de
       // tipos completa é feita no build normal (npm run build) e no editor

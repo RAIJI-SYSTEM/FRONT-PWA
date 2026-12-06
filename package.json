@@ -13,7 +13,7 @@
     "coverage:all": "vitest run --coverage --coverage.include='src/**/*.{ts,tsx}' --coverage.reportsDirectory=coverage-all --coverage.thresholds.lines=0 --coverage.thresholds.statements=0 --coverage.thresholds.functions=0 --coverage.thresholds.branches=0",
     "mutation": "stryker run",
     "dev:lan": "next dev -H 0.0.0.0",
-    "build:mobile": "BUILD_TARGET=mobile next build && next typegen && cap sync android",
+    "build:mobile": "BUILD_TARGET=mobile next build && next typegen && cap sync",
     "android": "CAPACITOR_ANDROID_STUDIO_PATH=${CAPACITOR_ANDROID_STUDIO_PATH:-/opt/android-studio/bin/studio.sh} cap open android",
     "test:report": "bash scripts/run-all-tests.sh"
   },
@@ -23,6 +23,7 @@
     "@capacitor/app": "^8.1.2",
     "@capacitor/browser": "^8.0.5",
     "@capacitor/core": "^8.5.3",
+    "@capacitor/ios": "^8.5.3",
     "@capacitor/push-notifications": "^8.1.3",
     "@emotion/cache": "^11.14.0",
     "@emotion/react": "^11.14.0",
