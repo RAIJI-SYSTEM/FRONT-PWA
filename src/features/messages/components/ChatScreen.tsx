@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { goBackTo } from '@/services/navigation';
 import { ArrowLeft, Car, ChevronRight, Package, Trash2 } from 'lucide-react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -178,7 +179,7 @@ export default function ChatScreen({ conversationId }: { conversationId: string 
     setSendError(null);
     try {
       await deleteConversation(conversationId);
-      router.replace('/mensagens');
+      goBackTo(router, '/mensagens');
     } catch (err) {
       setSendError(err instanceof Error ? err.message : 'Não foi possível apagar a conversa.');
       setDeleting(false);

@@ -19,6 +19,7 @@ import Header from "@/components/Header";
 import Redirect from "@/components/Redirect";
 import StatusScreen from "@/components/StatusScreen";
 import WithSearchParams from "@/components/WithSearchParams";
+import { recordNavigation, resetNavigationForTests } from "@/services/navigation";
 
 beforeEach(() => {
   nav.resetNavigation();
@@ -175,9 +176,20 @@ describe("FlowTopBar", () => {
     fireEvent.click(screen.getByLabelText("Voltar"));
     expect(onBack).toHaveBeenCalled();
 
+    // Sem saber de onde veio: troca a tela pelo destino (não empilha outra, que criava laço)
+    resetNavigationForTests();
     rerender(<FlowTopBar title="Busca" backHref="/homepage" />);
     fireEvent.click(screen.getByLabelText("Voltar"));
-    expect(nav.push).toHaveBeenCalledWith("/homepage");
+    expect(nav.replace).toHaveBeenCalledWith("/homepage");
+    expect(nav.push).not.toHaveBeenCalled();
+
+    // Veio do destino: volta no histórico
+    nav.back.mockClear();
+    recordNavigation("/homepage");
+    recordNavigation("/buscar");
+    fireEvent.click(screen.getByLabelText("Voltar"));
+    expect(nav.back).toHaveBeenCalledTimes(1);
+    nav.back.mockClear();
 
     rerender(<FlowTopBar title="Pagamento" />);
     fireEvent.click(screen.getByLabelText("Voltar"));

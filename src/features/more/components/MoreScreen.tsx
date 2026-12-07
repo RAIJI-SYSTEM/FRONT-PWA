@@ -33,6 +33,9 @@ const LEGAL_OPTIONS: MenuOption[] = [
 ];
 
 /** "Mais": atalhos da conta, recompensas, termos e um espaço de publicidade */
+/** Versão do build; o código do commit (40 caracteres) aparece abreviado, como no git */
+const APP_VERSION = (process.env.NEXT_PUBLIC_APP_VERSION ?? '0.1.0').replace(/\b([0-9a-f]{7})[0-9a-f]{33}\b/, '$1');
+
 export default function MoreScreen({ avatarSrc }: { avatarSrc?: string }) {
   const router = useRouter();
   const session = useSession();
@@ -151,7 +154,7 @@ export default function MoreScreen({ avatarSrc }: { avatarSrc?: string }) {
       </ButtonBase>
 
       <Typography variant="caption" color="text.secondary" sx={{ textAlign: 'center' }}>
-        Raiji · versão {process.env.NEXT_PUBLIC_APP_VERSION ?? '0.1.0'}
+        Raiji · versão {APP_VERSION}
       </Typography>
     </Stack>
   );

@@ -2,7 +2,9 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { goBackTo, replaceTo } from '@/services/navigation';
 import Alert from '@mui/material/Alert';
+import Button from '@mui/material/Button';
 import Box from '@mui/material/Box';
 import Chip from '@mui/material/Chip';
 import CircularProgress from '@mui/material/CircularProgress';
@@ -60,8 +62,18 @@ export default function CompanyDetailScreen({ companyId, initialTab = 'painel' }
   };
 
   if (!data) {
+    // Ex.: saiu da empresa ou ela foi excluída, e a tela voltou pelo histórico: sempre há saída
     return error ? (
-      <Alert severity="error">{error}</Alert>
+      <Alert
+        severity="error"
+        action={
+          <Button color="inherit" size="small" onClick={() => replaceTo(router, '/empresa')} sx={{ textTransform: 'none', fontWeight: 600 }}>
+            Ver minhas empresas
+          </Button>
+        }
+      >
+        {error}
+      </Alert>
     ) : (
       <Stack sx={{ alignItems: 'center', py: 8 }}>
         <CircularProgress />
@@ -95,9 +107,9 @@ export default function CompanyDetailScreen({ companyId, initialTab = 'painel' }
       {tab === 'painel' && <CompanyPanel companyId={company.id} summary={data.summary} board={data.board} deliveries={data.deliveries} />}
       {tab === 'pedidos' && <CompanyOrders board={data.board} freights={data.freights} deliveries={data.deliveries} />}
       {tab === 'equipe' && (
-        <CompanyTeam company={company} members={members} codes={data.codes} onChanged={(left) => (left ? router.replace('/empresa') : reload())} />
+        <CompanyTeam company={company} members={members} codes={data.codes} onChanged={(left) => (left ? goBackTo(router, '/empresa') : reload())} />
       )}
-      {tab === 'dados' && <CompanyData key={`${company.tradeName}|${company.phone}`} company={company} onChanged={reload} onDeleted={() => router.replace('/empresa')} />}
+      {tab === 'dados' && <CompanyData key={`${company.tradeName}|${company.phone}`} company={company} onChanged={reload} onDeleted={() => goBackTo(router, '/empresa')} />}
     </Stack>
   );
 }

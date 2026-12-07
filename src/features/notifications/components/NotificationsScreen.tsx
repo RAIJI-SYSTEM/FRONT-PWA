@@ -209,7 +209,7 @@ export default function NotificationsScreen({ mode = 'passenger' }: { mode?: App
         startIcon={<Settings size={18} />}
         sx={{ alignSelf: 'center', textTransform: 'none', fontWeight: 600 }}
       >
-        Escolher quais notificações receber
+        Silenciar notificações
       </Button>
     </Stack>
   );

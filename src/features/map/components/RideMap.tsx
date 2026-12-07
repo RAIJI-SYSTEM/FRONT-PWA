@@ -218,7 +218,7 @@ export default function RideMap({
         <Box sx={{ textAlign: 'center', px: 3 }}>
           <MapPinOff size={32} />
           <Typography variant="body2" sx={{ mt: 1 }}>
-            Mapa indisponível: defina NEXT_PUBLIC_MAPBOX_TOKEN no .env.local
+            Mapa indisponível no momento. Tente de novo mais tarde.
           </Typography>
         </Box>
       </Box>

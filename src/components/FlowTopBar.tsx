@@ -1,6 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import { goBackTo } from '@/services/navigation';
 import { ArrowLeft } from 'lucide-react';
 import IconButton from '@mui/material/IconButton';
 import Stack from '@mui/material/Stack';
@@ -9,7 +10,7 @@ import useScrollTrigger from '@mui/material/useScrollTrigger';
 
 interface FlowTopBarProps {
   title: string;
-  /** Para onde o botão voltar leva. Sem isso, volta no histórico do navegador. */
+  /** Para onde o botão voltar leva (volta no histórico se já veio de lá). Sem isso, volta no histórico. */
   backHref?: string;
   /** Ação do botão voltar (ex.: etapa anterior de um formulário). Tem prioridade sobre backHref. */
   onBack?: () => void;
@@ -47,7 +48,7 @@ export default function FlowTopBar({ title, backHref, onBack }: FlowTopBarProps)
     >
       <IconButton
         aria-label="Voltar"
-        onClick={() => (onBack ? onBack() : backHref ? router.push(backHref) : router.back())}
+        onClick={() => (onBack ? onBack() : backHref ? goBackTo(router, backHref) : router.back())}
         sx={{ bgcolor: 'background.paper', boxShadow: 1, '&:hover': { bgcolor: 'background.paper' } }}
       >
         <ArrowLeft size={20} />

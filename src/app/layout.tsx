@@ -4,6 +4,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import CssBaseline from '@mui/material/CssBaseline';
 import InitColorSchemeScript from '@mui/material/InitColorSchemeScript';
 import { AuditTracker } from '@/components/AuditTracker';
+import { NavigationTracker } from '@/components/NavigationTracker';
 import theme from '@/theme'; 
 import { Outfit } from 'next/font/google';
 
@@ -28,6 +29,7 @@ export default function RootLayout({
           <ThemeProvider theme={theme}>
             <CssBaseline />
             <AuditTracker />
+            <NavigationTracker />
             {children}
           </ThemeProvider>
         </AppRouterCacheProvider>
