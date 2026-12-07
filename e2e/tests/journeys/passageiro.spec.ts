@@ -7,7 +7,6 @@ import {
   type BrowserContext,
   type Frame,
   type Page,
-  type Response,
 } from "@playwright/test";
 import {
   auth,
@@ -75,9 +74,6 @@ async function setupAcceptedRide(
   await acceptSeat(request, driver.token, ride.id, bookingId);
   return { driver, passenger, ride, bookingId, passengerName };
 }
-
-const isPreferencesPatch = (response: Response) =>
-  response.request().method() === "PATCH" && response.url().includes("/api/notifications/preferences");
 
 const PHOTO_FIXTURE = fileURLToPath(new URL("../../fixtures/e2e-photo.png", import.meta.url));
 
@@ -349,38 +345,21 @@ test.describe("Jornada PASSAGEIRO — funcionalidades", () => {
     await settle(page, 700);
   });
 
-  test("configurações: preferência de notificações", async ({ page, request }) => {
+  test("configurações: silenciar notificações", async ({ page, request }) => {
     const passenger = await createUser(request, "PASSENGER");
     await loginPassenger(page, passenger);
 
-    // Funcionalidade: desligar promoções aguardando o PATCH real e recarregar.
+    // Funcionalidade: a tela de configurações mostra a opção de silenciar o celular.
+    // No navegador não há push, então a chave aparece desligada e explicada.
     await showCaption(page, "Passo — abrindo as configurações de notificações", 1400);
     await page.goto("/configuracoes", { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: "Configurações" })).toBeVisible();
-    const promoSwitch = page.getByRole("switch", { name: "Notificações de promoções" });
-    await expect(promoSwitch).toBeVisible({ timeout: 20_000 });
-    await settle(page, 600);
-
-    // Se uma execução anterior deixou a preferência desligada, normaliza antes.
-    if (!(await promoSwitch.isChecked())) {
-      const onResponse = page.waitForResponse(isPreferencesPatch);
-      await promoSwitch.click();
-      await onResponse;
-      await expect(promoSwitch).toBeChecked();
-    }
-
-    await showCaption(page, "Passo — desligando as notificações de promoções", 1400);
-    const offResponse = page.waitForResponse(isPreferencesPatch);
-    await promoSwitch.click();
-    await offResponse;
-    await expect(promoSwitch).not.toBeChecked();
-    await showCaption(page, "Passo — preferência salva pelo PATCH", 1400);
-    await pause(page, 700);
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("switch", { name: "Notificações de promoções" })).not.toBeChecked({
-      timeout: 20_000,
-    });
-    await showCaption(page, "Passo — preferência persistiu desligada", 1400);
+    const muteSwitch = page.getByRole("switch", { name: "Silenciar notificações neste aparelho" });
+    await expect(muteSwitch).toBeVisible({ timeout: 20_000 });
+    await expect(muteSwitch).not.toBeChecked();
+    await expect(muteSwitch).toBeDisabled();
+    await expect(page.getByText("No navegador o Raiji não envia notificações no celular.", { exact: false })).toBeVisible();
+    await showCaption(page, "Passo — no navegador os avisos ficam só dentro do app", 1400);
     await settle(page, 700);
   });
 
@@ -616,7 +595,10 @@ test.describe("Jornada PASSAGEIRO — funcionalidades", () => {
     const paymentInit = await request.post(`${KONG}/api/rides/${ride.id}/requests/${bookingId}/payment`, {
       headers: auth(passenger.token),
     });
-    expect(paymentInit.status(), await paymentInit.text()).toBe(200);
+    const paymentBody = await paymentInit.text();
+    // Sem chave do Stripe no servidor (ex.: CI sem segredo) não há o que pagar.
+    test.skip(paymentInit.status() === 503 && paymentBody.includes("Stripe"), "Stripe não configurado neste ambiente");
+    expect(paymentInit.status(), paymentBody).toBe(200);
 
     await loginPassenger(page, passenger);
 
@@ -810,7 +792,9 @@ test.describe("Jornada PASSAGEIRO — funcionalidades", () => {
     await page.waitForURL(/registrations/, { timeout: 30_000 });
     await expect(page.locator("#kc-register-form")).toBeVisible();
     await showCaption(page, "Passo — preenchendo os dados únicos da nova conta", 1400);
-    await page.locator("#username").fill(username);
+    // O realm usa o e-mail como login: o campo "usuário" só existe se isso for desligado.
+    const usernameField = page.locator("#username");
+    if (await usernameField.isVisible()) await usernameField.fill(username);
     await page.locator("#email").fill(email);
     await page.locator("#firstName").fill("Carla");
     await page.locator("#lastName").fill("Cadastro");

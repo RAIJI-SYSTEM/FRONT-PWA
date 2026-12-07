@@ -149,6 +149,9 @@ jobs:
       - name: Subir stack completa
         env:
           CHAT_CONTEXT: ${{ runner.temp }}/message-service
+          # Modos de teste que as jornadas usam: CNPJs fantasia e CNH aprovada na hora
+          RAIJI_COMPANY_TEST_CNPJS: "true"
+          RAIJI_DRIVER_VERIFICATION_SKIP: "true"
         run: >
           docker compose --project-directory "$RUNNER_TEMP/avxae-core-monolith"
           -f "$RUNNER_TEMP/avxae-core-monolith/docker-compose.yml"
@@ -184,6 +187,9 @@ jobs:
           cache: npm
 
       - name: Instalar dependências e build de produção
+        env:
+          # Busca de endereços (Mapbox) usada nas jornadas; é a chave pública (pk.)
+          NEXT_PUBLIC_MAPBOX_TOKEN: ${{ vars.MAPBOX_TOKEN_DEV }}
         run: |
           npm ci
           npm run build
