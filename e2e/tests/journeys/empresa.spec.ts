@@ -4,7 +4,6 @@ import {
   createUser,
   deleteCompany,
   KONG,
-  localDateTime,
   loginViaKeycloak,
   openConversationInUi,
   openDirectChat,
@@ -432,7 +431,12 @@ test.describe("Jornada EMPRESA (PJ) — ações por funcionalidade", () => {
       await pause(page, 700);
 
       await showCaption(page, "Frete — data futura, pacote e destinatário", 900);
-      const desiredAt = localDateTime(new Date(Date.now() + 2 * 60 * 60 * 1000)).slice(0, 16);
+      // O campo datetime-local é lido no fuso do navegador (UTC no CI), não no de Brasília.
+      const desiredAt = await page.evaluate(() => {
+        const d = new Date(Date.now() + 2 * 60 * 60 * 1000);
+        const p = (n: number) => String(n).padStart(2, "0");
+        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+      });
       const description = `Caixa E2E ${uniqueSuffix()}`;
       await page.getByLabel("Quando coletar").fill(desiredAt);
       await page.getByRole("radio", { name: /^Pequeno/ }).click();
